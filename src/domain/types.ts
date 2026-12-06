@@ -99,6 +99,8 @@ export interface DeviceRecord {
   armedShard?: string;
   currentAssignmentId?: string;
   openIncidentId?: string;
+  /** Set while the module is shipping between stores (see domain/transfer.ts). */
+  transferId?: string;
   /** Set when a monitor ends tracking; late GNSS fixes after this are ignored and the stop is re-sent. */
   stopTrackingAt?: number;
   lastHeartbeatAt?: number;
@@ -144,6 +146,8 @@ export interface Assignment {
   endedAt?: number;
   releasedBy?: string;
   palletSessionId?: string;
+  /** storeId#sku, for the asset finder. */
+  storeSku?: string;
 }
 
 /** Frozen copy of the merchandise a module protected when the incident opened. */

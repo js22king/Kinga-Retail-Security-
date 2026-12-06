@@ -16,6 +16,8 @@ import {
   type ManifestFile,
 } from '../lib/evidence.js';
 import { appendCustody } from '../lib/custody.js';
+import { readStream } from '../lib/chain.js';
+import { incidentStream, verifyChain } from '../domain/audit.js';
 import { getIncident } from '../lib/incidents.js';
 import { log } from '../lib/log.js';
 import type { IncidentRecord, MonitorDecision } from '../domain/incident.js';
@@ -99,11 +101,7 @@ async function commit(incidentId: string, decision: MonitorDecision) {
   await putLocked(vault, timelineKey, timelineBody, until);
   files.push({ key: timelineKey, sha256: sha256Hex(timelineBody), size: Buffer.byteLength(timelineBody), kind: 'timeline' });
 
-  const custody = await queryAll<Record<string, unknown>>({
-    TableName: tables.custody,
-    KeyConditionExpression: 'incidentId = :i',
-    ExpressionAttributeValues: { ':i': incidentId },
-  });
+  const custody = await custodyRecord(incidentId);
 
   const manifest = {
     schema: 'kinga.evidence-manifest/1',
@@ -131,8 +129,8 @@ async function commit(incidentId: string, decision: MonitorDecision) {
     new UpdateCommand({
       TableName: tables.incidents,
       Key: { incidentId },
-      UpdateExpression: 'SET manifestDigest = :d, vaultPrefix = :p',
-      ExpressionAttributeValues: { ':d': signed.digestHex, ':p': prefix },
+      UpdateExpression: 'SET manifestDigest = :d, vaultPrefix = :p, evidenceFiles = :n, evidenceClips = :c, retainUntil = :r',
+      ExpressionAttributeValues: { ':d': signed.digestHex, ':p': prefix, ':n': files.length, ':c': files.filter((f) => f.kind === 'clips').length, ':r': until.getTime() },
     }),
   );
   await publish('Incident Stolen', incident);
@@ -151,11 +149,7 @@ async function seal(incidentId: string) {
   const body = JSON.stringify(timeline, null, 2);
   const key = `${prefix}timeline-final.json`;
   await putLocked(vault, key, body, until);
-  const custody = await queryAll<Record<string, unknown>>({
-    TableName: tables.custody,
-    KeyConditionExpression: 'incidentId = :i',
-    ExpressionAttributeValues: { ':i': incidentId },
-  });
+  const custody = await custodyRecord(incidentId);
   const manifest = {
     schema: 'kinga.evidence-manifest-final/1',
     incidentId,
@@ -203,4 +197,12 @@ async function clearTtl(table: string, incidentId: string) {
 function kindOf(rel: string): string {
   const top = rel.split('/')[0] ?? '';
   return ['clips', 'faces', 'plates', 'sightings', 'actions'].includes(top) ? top : 'other';
+}
+
+/** The incident's hash-chained custody log, verified before it is sealed into a manifest. */
+async function custodyRecord(incidentId: string) {
+  const entries = await readStream(incidentStream(incidentId));
+  const check = verifyChain(entries);
+  if (!check.ok) throw new Error(`custody chain for ${incidentId} failed verification: ${JSON.stringify(check.problems)}`);
+  return { head: check.head, entries: entries.map(({ stream: _s, ...e }) => e) };
 }

@@ -7,16 +7,20 @@ Base URL: the `ApiUrl` stack output. Every route needs `Authorization: Bearer <C
 | Method and path | Body | Returns |
 |---|---|---|
 | `GET /stores/{storeId}/incidents` | | `{ incidents: Summary[] }` newest first, up to 100 |
-| `GET /incidents/{incidentId}` | | `Summary` + `modules`, `stolen`, `prefillItemsTaken` |
+| `GET /incidents/{incidentId}` | | `Summary` + `modules`, `stolen`, `prefillItemsTaken`, `track: [{ lat, lon, ts, speedMps, accuracyM, moduleId }]` (Premium GNSS, oldest first, last hour) |
 | `POST /incidents/{incidentId}/actions` | `{ action, reason?, itemsTaken?, note? }` | `202 { incidentId, action, nextState }` |
 
-`Summary`: `{ incidentId, storeId, state, trigger: { eventType, source, sourceId, zone }, openedAt, decisionDeadline, eventCount, likelyDeadBattery, items: [{ moduleId, displayId, description }], allowedActions, waitingForDecision }`
+`Summary`: `{ incidentId, storeId, state, trigger: { eventType, source, sourceId, zone }, openedAt, decisionDeadline, eventCount, likelyDeadBattery, items: [{ moduleId, displayId, description }], allowedActions, waitingForDecision, acknowledged, acknowledgedAt }`
 
 - `state`: `OPEN | TRACKING | STOLEN | RECOVERED | CLOSED` (purged incidents are deleted; only a tombstone remains)
 - `action`: `confirm_subject | false_alarm | no_theft | stolen | recovered | close`
 - `stolen` needs `reason` and `itemsTaken: [{ sku?, description, quantity, unitPrice?, moduleId? }]`
 - `allowedActions` already accounts for the caller's role, so show only those buttons.
 - `409` when another monitor decided first, the action does not fit the state, or the decision window closed.
+
+| `POST /incidents/{incidentId}/acknowledge` | | monitor has seen it: sets `acknowledgedBy/At`, no state change |
+| `GET /incidents/{incidentId}/cad?format=eido\|text` | | CAD export package (committed incidents only) |
+| `GET /incidents/{incidentId}/custody` | | `{ verified, problems, head, anchor, entries }` hash-chained chain of custody |
 
 ## Modules
 
@@ -40,6 +44,56 @@ Base URL: the `ApiUrl` stack output. Every route needs `Authorization: Bearer <C
 
 File columns: SKU and description required; UPC/barcode, unit price, category optional; other columns kept as extra details. Items missing from a new file become inactive, never deleted.
 
+## Transfers between stores
+
+| Method and path | Body | Returns |
+|---|---|---|
+| `POST /orgs/{orgId}/transfers` | `{ fromStoreId, toStoreId, moduleIds[], expectedArrivalAt, carrier?, reference? }` | `201` transfer; `409 { problems }` if a module can't ship |
+| `GET /orgs/{orgId}/transfers?state=IN_TRANSIT` | | `{ transfers }` with `summary: { in_transit, arrived, missing, misrouted, tampered }` |
+| `GET /transfers/{transferId}` | | transfer with per-module status |
+| `POST /transfers/{transferId}/receive` | `{ moduleIds[], final? }` | `{ state, unexpected, summary }` |
+| `POST /transfers/{transferId}/cancel` | `{ reason? }` | `{ state: "CANCELLED" }` |
+
+Modules in transit stay armed: a tamper still opens an incident, but leaving the source store does not. Destination gateways that hear a module mark it arrived; a third store hearing it flags it misrouted. Transfers 2 hours past `expectedArrivalAt` raise a `Transfer Overdue` event.
+
+## Store map, asset finder, live feed
+
+| Method and path | Body | Returns |
+|---|---|---|
+| `PUT /stores/{storeId}/floor-plan` | `{ widthM, heightM, floors?, perimeter?: [{x,y}], imageKey? }` | plan |
+| `PUT /stores/{storeId}/gateways/{gatewayId}` | `{ x, y, floor?, zone?, label? }` | placement |
+| `GET /stores/{storeId}/map` | | `{ floorPlan, gateways: [{ gatewayId, x, y, quality, placed, ... }], modules: [{ moduleId, armed, inIncident, inTransit, batteryPct, item: { sku, description } \| null, position: { x, y, floor, accuracyM, zone, nearestGatewayId } \| null }] }` |
+| `GET /stores/{storeId}/locate?q=` | | `{ results: [{ sku, description, modules: [{ moduleId, position }] }] }` |
+| `GET /stores/{storeId}/feed?since=` | | `{ events: [{ at, type, summary, ref }] }` newest first, 7 days |
+| `GET /legal/disclaimer` | | `{ version, text }` (no sign-in) |
+
+Positions are an RSSI-weighted centroid of the gateways that heard the module in the last 5 minutes (aisle-level, not exact).
+
+## OTA updates (org_admin)
+
+| Method and path | Body | Returns |
+|---|---|---|
+| `POST /orgs/{orgId}/firmware` | `{ deviceClass: gateway\|module_standard\|module_premium, version, notes? }` | record + `uploadUrl` (PUT the image) |
+| `POST /orgs/{orgId}/firmware/{firmwareId}/ready` | | hashes the image, `status: READY` |
+| `GET /orgs/{orgId}/firmware` | | `{ firmware }` |
+| `POST /orgs/{orgId}/ota/deployments` | `{ kind: firmware\|config, deviceClass, firmwareId? \| config?, storeIds?, moduleIds?, mode?: staged\|all_at_once, plan? }` | deployment |
+| `GET /orgs/{orgId}/ota/deployments`, `GET /ota/deployments/{id}` | | with `progress: { total, succeeded, failed, pending, percentComplete, failureRatePct, state }` |
+| `POST /ota/deployments/{id}/cancel` | | |
+
+Staged rollouts start 20 devices a minute and abort above 10% failures. Standard modules are flashed by their store's gateways over BLE.
+
+## Me and evidence locker
+
+| Method and path | Body | Returns |
+|---|---|---|
+| `GET /me` | | `{ sub, orgId, roles, stores }` |
+| `GET /me/preferences`, `PUT /me/preferences` | `{ incidentAlerts, batteryAlerts, transitAlerts, otaAlerts: ("push"\|"sms"\|"email")[], dailyDigest, quietHours?: { start, end, timezone }, haptics, theme: dark\|light\|system }` (partial) | preferences; monitors must keep an incident alert channel |
+| `GET /orgs/{orgId}/evidence?storeId=` | | `{ cases: [{ incidentId, storeId, storeName, state, openedAt, committedAt, moduleIds, items, manifestDigest, evidenceFiles, evidenceClips, retainUntil, cadStatus, cadExportedAt }] }` |
+
+## Audit (org_admin)
+
+`GET /orgs/{orgId}/audit` returns the organization's admin action log (store changes, access changes, transfers, OTA) with `verified`, `problems` and the latest vault `anchor`.
+
 ## Admin
 
 See [multi-store-rbac.md](multi-store-rbac.md#central-admin-api). Store body: `{ storeId, name, region, timezone?, format?: standard|large, address?, settings? }`.
@@ -58,6 +112,28 @@ All accept `?storeId=` to narrow to one store; otherwise they cover every store 
 
 Severity: `critical` = Stolen; `high` = Premium module off-site or 3+ modules; `medium` = single tamper or breach; `low` = silent module with a dead battery.
 
+## Realtime push (WebSocket)
+
+Connect to the `RealtimeUrl` stack output with the Cognito **ID token** as a query parameter (browsers cannot set headers on a WebSocket):
+
+```
+wss://<api-id>.execute-api.<region>.amazonaws.com/live?token=<Cognito ID token>
+```
+
+The connection is refused without a valid token. Every message is JSON:
+
+```json
+{ "type": "Incident Opened", "source": "kinga.incidents", "at": "2026-12-06T10:00:00Z", "detail": { "incidentId": "...", "storeId": "...", "orgId": "..." } }
+```
+
+| source | types | permission needed |
+|---|---|---|
+| `kinga.incidents` | Incident Opened, Subject Confirmed, Incident Stolen, Incident Recovered, Incident Closed, Incident Purged | `incident:read` |
+| `kinga.modules` | Battery Low | `module:read` |
+| `kinga.transfers` | Transfer Overdue, Transfer Module Misrouted | `store:read` |
+
+A client receives an event only if it is in the same organization and its store scope covers the event's `storeId` (or either store of a transfer). `detail` is the same media-free payload as the event bus, so treat each message as a signal and refetch the record over HTTP. Send `{"action":"ping"}` to keep the socket alive (reply: `{"type":"pong"}`). API Gateway closes connections after 2 hours or when the token expires, so reconnect with a fresh token on close.
+
 ## Device messages (MQTT)
 
 | Topic | Payload | Signed |
@@ -66,7 +142,7 @@ Severity: `critical` = Stolen; `high` = Premium module off-site or 3+ modules; `
 | `stores/{storeId}/modules/{moduleId}/heartbeat` | `moduleId, storeId, deviceTs, seq, battery: { pct, voltage? }, signature` | yes |
 | `stores/{storeId}/modules/{moduleId}/location` | `moduleId, storeId, deviceTs, seq, fixes: [{ lat, lon, accuracyM?, speedMps?, ts }], battery?, signature` | yes |
 | `stores/{storeId}/perimeter/{gatewayId}/alert` | `gatewayId, storeId, zone, sensorId, deviceTs` | gateway X.509 |
-| `stores/{storeId}/gateways/{gatewayId}/status` | `wifiRssi, uplink, cellularRssi?, modulesInRange, packetsReceived, packetsExpected, neighbors: [{ gatewayId, rssi }], firmwareVersion` | gateway X.509 |
+| `stores/{storeId}/gateways/{gatewayId}/status` | `wifiRssi, uplink, cellularRssi?, modulesInRange, packetsReceived, packetsExpected, neighbors: [{ gatewayId, rssi }], modules: [{ moduleId, rssi }], firmwareVersion` | gateway X.509 |
 | `stores/{storeId}/modules/{moduleId}/command` (cloud to module) | `{ cmd: "stop_tracking", at }` | |
 
 Signature: Ed25519 over the payload without `signature`, serialized as JSON with keys sorted recursively and no whitespace (`canonicalize` in `src/domain/signature.ts`). Messages older than 1 hour, more than 5 minutes in the future, or with a repeated `(moduleId, seq)` are dropped.

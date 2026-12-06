@@ -21,7 +21,15 @@ export class Data extends Construct {
   readonly incidentEvents: dynamodb.Table;
   readonly breadcrumbs: dynamodb.Table;
   readonly locks: dynamodb.Table;
-  readonly custody: dynamodb.Table;
+  readonly auditLog: dynamodb.Table;
+  readonly storeFeed: dynamodb.Table;
+  readonly userPrefs: dynamodb.Table;
+  readonly connections: dynamodb.Table;
+  readonly sightings: dynamodb.Table;
+  readonly auditHeads: dynamodb.Table;
+  readonly transfers: dynamodb.Table;
+  readonly firmware: dynamodb.Table;
+  readonly otaDeployments: dynamodb.Table;
   readonly tombstones: dynamodb.Table;
   readonly batteryHistory: dynamodb.Table;
 
@@ -29,6 +37,7 @@ export class Data extends Construct {
   readonly vaultBucket: s3.Bucket;
   readonly inventoryBucket: s3.Bucket;
   readonly deviceLogBucket: s3.Bucket;
+  readonly firmwareBucket: s3.Bucket;
   readonly evidenceSigningKey: kms.Key;
 
   constructor(scope: Construct, id: string, props: DataProps) {
@@ -62,6 +71,7 @@ export class Data extends Construct {
     this.inventory = table('Inventory', 'storeId', ['sku', S]);
     this.inventory.addGlobalSecondaryIndex({ indexName: 'UpcIndex', partitionKey: { name: 'storeUpc', type: S } });
     this.assignments = table('Assignments', 'assignmentId');
+    this.assignments.addGlobalSecondaryIndex({ indexName: 'SkuIndex', partitionKey: { name: 'storeSku', type: S }, sortKey: { name: 'startedAt', type: N } });
     this.assignments.addGlobalSecondaryIndex({ indexName: 'ModuleIndex', partitionKey: { name: 'moduleId', type: S }, sortKey: { name: 'startedAt', type: N } });
     this.inventoryUploads = table('InventoryUploads', 'storeId', ['uploadId', S]);
 
@@ -70,7 +80,22 @@ export class Data extends Construct {
     this.incidentEvents = table('IncidentEvents', 'incidentId', ['sk', S], true);
     this.breadcrumbs = table('Breadcrumbs', 'incidentId', ['sk', S], true);
     this.locks = table('Locks', 'pk', undefined, true);
-    this.custody = table('Custody', 'incidentId', ['sk', S]);
+    // Hash-chained audit and custody log. Streams: incident#{id}, org#{orgId}.
+    this.auditLog = table('AuditLog', 'stream', ['seq', N]);
+    this.auditHeads = table('AuditHeads', 'stream');
+    this.storeFeed = table('StoreFeed', 'storeId', ['sk', S], true);
+    this.userPrefs = table('UserPreferences', 'sub');
+    this.connections = table('WsConnections', 'connectionId', undefined, true);
+    this.connections.addGlobalSecondaryIndex({ indexName: 'OrgIndex', partitionKey: { name: 'orgId', type: S } });
+    this.sightings = table('ModuleSightings', 'moduleId', ['gatewayId', S], true);
+    this.transfers = table('Transfers', 'transferId');
+    this.transfers.addGlobalSecondaryIndex({ indexName: 'OrgIndex', partitionKey: { name: 'orgId', type: S }, sortKey: { name: 'createdAt', type: N } });
+    // Sparse: only open transfers carry openShard. Used by the overdue check.
+    this.transfers.addGlobalSecondaryIndex({ indexName: 'OpenIndex', partitionKey: { name: 'openShard', type: S }, sortKey: { name: 'expectedArrivalAt', type: N } });
+    this.firmware = table('Firmware', 'firmwareId');
+    this.firmware.addGlobalSecondaryIndex({ indexName: 'OrgIndex', partitionKey: { name: 'orgId', type: S }, sortKey: { name: 'createdAt', type: N } });
+    this.otaDeployments = table('OtaDeployments', 'deploymentId');
+    this.otaDeployments.addGlobalSecondaryIndex({ indexName: 'OrgIndex', partitionKey: { name: 'orgId', type: S }, sortKey: { name: 'createdAt', type: N } });
     this.tombstones = table('Tombstones', 'incidentId', undefined, true);
     this.tombstones.addGlobalSecondaryIndex({ indexName: 'StoreIndex', partitionKey: { name: 'storeId', type: S }, sortKey: { name: 'purgedAt', type: N } });
     this.batteryHistory = table('BatteryHistory', 'moduleId', ['ts', N], true);
@@ -116,6 +141,13 @@ export class Data extends Construct {
       lifecycleRules: [{ transitions: [{ storageClass: s3.StorageClass.GLACIER_INSTANT_RETRIEVAL, transitionAfter: Duration.days(30) }], expiration: Duration.days(400) }],
     });
 
+    // Firmware images for OTA. Versioned so a deployed image can never be silently replaced.
+    this.firmwareBucket = new s3.Bucket(this, 'FirmwareImages', {
+      ...bucketBase,
+      versioned: true,
+      cors: [{ allowedMethods: [s3.HttpMethods.PUT], allowedOrigins: ['*'], allowedHeaders: ['content-type'], maxAge: 3000 }],
+    });
+
     this.evidenceSigningKey = new kms.Key(this, 'EvidenceSigningKey', {
       description: 'Signs Kinga evidence manifests (ECDSA P-256)',
       keySpec: kms.KeySpec.ECC_NIST_P256,
@@ -137,7 +169,15 @@ export class Data extends Construct {
       INCIDENT_EVENTS_TABLE: this.incidentEvents.tableName,
       BREADCRUMBS_TABLE: this.breadcrumbs.tableName,
       LOCKS_TABLE: this.locks.tableName,
-      CUSTODY_TABLE: this.custody.tableName,
+      AUDIT_LOG_TABLE: this.auditLog.tableName,
+      AUDIT_HEADS_TABLE: this.auditHeads.tableName,
+      TRANSFERS_TABLE: this.transfers.tableName,
+      FIRMWARE_TABLE: this.firmware.tableName,
+      OTA_DEPLOYMENTS_TABLE: this.otaDeployments.tableName,
+      STORE_FEED_TABLE: this.storeFeed.tableName,
+      USER_PREFS_TABLE: this.userPrefs.tableName,
+      CONNECTIONS_TABLE: this.connections.tableName,
+      SIGHTINGS_TABLE: this.sightings.tableName,
       TOMBSTONES_TABLE: this.tombstones.tableName,
       BATTERY_HISTORY_TABLE: this.batteryHistory.tableName,
     };

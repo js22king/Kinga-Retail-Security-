@@ -10,12 +10,14 @@ export function isConditionalFailure(err: unknown): boolean {
 export async function queryAll<T>(input: QueryCommandInput): Promise<T[]> {
   const out: T[] = [];
   let ExclusiveStartKey: Record<string, unknown> | undefined;
+  // Limit caps the total returned (DynamoDB's Limit is per page, before filters).
+  const cap = input.Limit;
   do {
     const res = await ddb.send(new QueryCommand({ ...input, ExclusiveStartKey }));
     out.push(...((res.Items ?? []) as T[]));
     ExclusiveStartKey = res.LastEvaluatedKey;
-  } while (ExclusiveStartKey);
-  return out;
+  } while (ExclusiveStartKey && (cap === undefined || out.length < cap));
+  return cap === undefined ? out : out.slice(0, cap);
 }
 
 /** Batch delete or put with retry of unprocessed items. */

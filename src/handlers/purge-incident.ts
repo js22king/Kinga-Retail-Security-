@@ -1,7 +1,8 @@
 import { PutCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { ScheduleKeyDeletionCommand } from '@aws-sdk/client-kms';
 import { PublishCommand } from '@aws-sdk/client-iot-data-plane';
-import { ddb, iot, kms } from '../lib/aws.js';
+import { PutEventsCommand } from '@aws-sdk/client-eventbridge';
+import { ddb, events as eventBus, iot, kms } from '../lib/aws.js';
 import { env, epochSeconds, tables } from '../lib/env.js';
 import { deletePartition, isConditionalFailure } from '../lib/ddb-util.js';
 import { deleteAllVersions, stagingPrefix } from '../lib/evidence.js';
@@ -24,7 +25,7 @@ export interface PurgeInput {
  * purge-incident. False alarm, no theft, or decision window expired. Deletes every staged object
  * and version, the incident's DynamoDB items, stops Premium tracking, schedules the per-incident KMS
  * key for deletion (crypto-shredding: a missed copy becomes unreadable), and writes one tombstone
- * with no images, faces or plates. Idempotent so Step Functions can retry it.
+ * with no images, faces or plates. The hash-chained custody log (operator actions only) is kept. Idempotent so Step Functions can retry it.
  *
  * Later slices add: delete the per-incident Rekognition collection and stop the Kinesis Video
  * streams the incident opened.
@@ -62,7 +63,7 @@ export async function handler(input: PurgeInput) {
   const objects = await deleteAllVersions(env('STAGING_BUCKET'), stagingPrefix(incidentId));
   const events = await deletePartition(tables.incidentEvents, 'incidentId', 'sk', incidentId);
   const fixes = await deletePartition(tables.breadcrumbs, 'incidentId', 'sk', incidentId);
-  await deletePartition(tables.custody, 'incidentId', 'sk', incidentId);
+  // The custody chain holds operator actions only (no media) and is immutable, so it is kept.
 
   if (incident.kmsKeyId) {
     await kms
@@ -92,6 +93,11 @@ export async function handler(input: PurgeInput) {
   );
   await deleteIncidentRecord(incidentId);
   log('info', 'incident purged', { incidentId, outcome, objects, events, fixes });
+  await eventBus.send(
+    new PutEventsCommand({
+      Entries: [{ Source: 'kinga.incidents', DetailType: 'Incident Purged', EventBusName: process.env.EVENT_BUS_NAME, Detail: JSON.stringify({ incidentId, storeId: incident.storeId, orgId: incident.orgId, outcome }) }],
+    }),
+  );
   return { incidentId, purged: true, outcome };
 }
 

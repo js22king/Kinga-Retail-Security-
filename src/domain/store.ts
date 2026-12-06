@@ -26,6 +26,18 @@ export interface StoreSettings {
   customerAlertsEnabled: boolean;
   /** Monitor must acknowledge within this many seconds before escalation. */
   ackTimeoutSeconds: number;
+  /**
+   * Days the on-site rolling video buffer keeps general footage before it is overwritten
+   * (non-indexed, never uploaded unless an incident needs it). Default 7. Only a monitor-confirmed
+   * Stolen preserves footage permanently (Josh King, 2026-12-06); every other incident purges.
+   */
+  videoBufferDays: number;
+  /** CAD handoff: format sent to the agency, and an HTTPS endpoint if the agency accepts pushes. */
+  cadFormat: 'eido' | 'text';
+  cadEndpointUrl?: string;
+  /** Secrets Manager ARN holding the HMAC key the agency uses to verify pushes. */
+  cadSecretArn?: string;
+  cadAgencyName?: string;
 }
 
 export interface StoreRecord {
@@ -37,6 +49,11 @@ export interface StoreRecord {
   timezone: string;
   format: 'standard' | 'large';
   address?: string;
+  /** Store coordinates for CAD and maps. */
+  lat?: number;
+  lon?: number;
+  /** Floor plan for the interactive store map (metres). */
+  floorPlan?: import('./location.js').FloorPlan;
   status: 'active' | 'inactive';
   settings: StoreSettings;
   createdAt: number;
@@ -58,6 +75,8 @@ export function defaultSettings(region: string): StoreSettings {
     evidenceRetentionDays: 365,
     customerAlertsEnabled: false,
     ackTimeoutSeconds: 60,
+    cadFormat: 'eido',
+    videoBufferDays: 7,
   };
 }
 
@@ -90,6 +109,20 @@ export function applySettingsPatch(store: Pick<StoreRecord, 'region' | 'format' 
   }
   if (!Number.isInteger(next.ackTimeoutSeconds) || next.ackTimeoutSeconds < 15 || next.ackTimeoutSeconds > 600) {
     throw new SettingsError('ackTimeoutSeconds must be 15 to 600');
+  }
+  if (!Number.isInteger(next.videoBufferDays) || next.videoBufferDays < 1 || next.videoBufferDays > 30) {
+    throw new SettingsError('videoBufferDays must be 1 to 30');
+  }
+  if (next.cadFormat !== 'eido' && next.cadFormat !== 'text') throw new SettingsError('cadFormat must be eido or text');
+  if (next.cadEndpointUrl !== undefined && next.cadEndpointUrl !== '') {
+    let url: URL;
+    try {
+      url = new URL(next.cadEndpointUrl);
+    } catch {
+      throw new SettingsError('cadEndpointUrl must be a URL');
+    }
+    if (url.protocol !== 'https:') throw new SettingsError('cadEndpointUrl must use https');
+    if (!next.cadSecretArn?.startsWith('arn:aws:secretsmanager:')) throw new SettingsError('cadEndpointUrl needs cadSecretArn (a Secrets Manager ARN)');
   }
   for (const k of ['watchlistEnabled', 'plateReadsEnabled', 'customerAlertsEnabled'] as const) {
     if (typeof next[k] !== 'boolean') throw new SettingsError(`${k} must be true or false`);

@@ -41,7 +41,7 @@ export function incidentMetrics(incidents: readonly IncidentRecord[]): IncidentM
   for (const i of incidents) {
     byState[i.state] += 1;
     if (i.state === 'OPEN' || i.state === 'TRACKING' || i.state === 'STOLEN') bySeverity[severityOf(i)] += 1;
-    if (i.state === 'OPEN' && !(i as IncidentRecord & { lastDecision?: unknown }).lastDecision) {
+    if (i.state === 'OPEN' && !(i as IncidentRecord & { lastDecision?: unknown; acknowledgedAt?: number }).lastDecision && !(i as IncidentRecord & { acknowledgedAt?: number }).acknowledgedAt) {
       activeUnacknowledged += 1;
       activeUnacknowledgedByType[i.trigger.eventType] = (activeUnacknowledgedByType[i.trigger.eventType] ?? 0) + 1;
     }
@@ -157,6 +157,11 @@ export interface GatewayRecord {
   /** Neighbouring gateways this one hears, for the mesh topology view. */
   neighbors?: { gatewayId: string; rssi: number }[];
   zone?: string;
+  /** Map placement, set by an admin (PUT /stores/{storeId}/gateways/{gatewayId}). */
+  x?: number;
+  y?: number;
+  floor?: number;
+  label?: string;
 }
 
 export const HIGH_PACKET_LOSS_PCT = 5;

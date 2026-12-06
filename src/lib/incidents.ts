@@ -6,6 +6,7 @@ import { env, epochSeconds, tables } from './env.js';
 import { isConditionalFailure } from './ddb-util.js';
 import { log } from './log.js';
 import { getStore } from './stores.js';
+import { pushFeed } from './feed.js';
 import {
   ACTIVE_STATES,
   DEFAULT_TIMERS,
@@ -189,6 +190,7 @@ async function createIncident(incidentId: string, t: TriggerInput, snapshot: Mod
   if (t.device) await linkDevice(t.device.moduleId, incidentId);
   await startWorkflow(incidentId);
   log('info', 'incident opened', { incidentId, storeId: t.storeId, eventType: t.eventType, source: t.source });
+  await pushFeed(t.storeId, 'incident', `New ${label(t.eventType)}${snapshot?.displayId ? ` at display ${snapshot.displayId}` : t.zone ? ` in ${t.zone}` : ''}${snapshot?.merchandise ? `: ${snapshot.merchandise.description}` : ''}`, { incidentId, moduleId: snapshot?.moduleId }, t.at);
 }
 
 async function joinIncident(
@@ -244,6 +246,7 @@ async function joinIncident(
   // Recover from a crash between creating the record and starting its workflow.
   if (!incident.executionArn && incident.state === 'OPEN') await startWorkflow(incidentId);
   log('info', 'incident joined', { incidentId, eventType: t.eventType, sourceId: t.sourceId });
+  await pushFeed(t.storeId, 'alert', `${label(t.eventType)}${snapshot?.displayId ? ` at display ${snapshot.displayId}` : ''} added to open incident`, { incidentId, moduleId: snapshot?.moduleId }, t.at);
   return true;
 }
 
@@ -328,3 +331,15 @@ export async function deleteIncidentRecord(incidentId: string) {
 }
 
 export const isActive = (s: IncidentState) => ACTIVE_STATES.has(s);
+
+const LABELS: Record<string, string> = {
+  tamper_cable_cut: 'cable cut',
+  tamper_sensor_removed: 'sensor removed',
+  tamper_case_opened: 'case opened',
+  tamper_power_loss: 'power loss',
+  left_zone: 'module left the store zone',
+  heartbeat_lost: 'module went silent',
+  perimeter_breach: 'perimeter breach',
+  geofence_exit: 'geofence exit',
+};
+const label = (t: string) => LABELS[t] ?? t;

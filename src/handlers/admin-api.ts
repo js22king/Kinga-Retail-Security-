@@ -9,15 +9,20 @@ import {
   CognitoIdentityProviderClient,
 } from '@aws-sdk/client-cognito-identity-provider';
 import { ulid } from 'ulid';
+import { CreateThingGroupCommand, IoTClient } from '@aws-sdk/client-iot';
+import { storeGroup } from '../domain/ota.js';
 import { ddb } from '../lib/aws.js';
 import { env, tables } from '../lib/env.js';
 import { isConditionalFailure, queryAll } from '../lib/ddb-util.js';
 import { HttpError, authorizeStore, body, json, pathParam, router, listClaim } from '../lib/http.js';
 import { clearStoreCache } from '../lib/stores.js';
+import { appendChained } from '../lib/chain.js';
+import { orgStream } from '../domain/audit.js';
 import { authorize, canAccessOrg, canGrant, isRole, visibleStores, type Principal, type Role } from '../domain/rbac.js';
 import { STORE_ID, applySettingsPatch, defaultSettings, type Organization, type StoreRecord, type StoreSettings } from '../domain/store.js';
 
 const cognito = new CognitoIdentityProviderClient({});
+const iot = new IoTClient({});
 
 /**
  * Central admin API: retailers (organizations), their stores and per-store settings, and user
@@ -45,6 +50,7 @@ export const handler = router({
     await ddb
       .send(new PutCommand({ TableName: tables.organizations, Item: org, ConditionExpression: 'attribute_not_exists(orgId)' }))
       .catch(conflict('organization already exists'));
+    await appendChained(orgStream(orgId), { actor: p.sub, action: 'org_created', name });
     return json(201, org);
   },
 
@@ -94,6 +100,15 @@ export const handler = router({
     await ddb
       .send(new PutCommand({ TableName: tables.stores, Item: store, ConditionExpression: 'attribute_not_exists(storeId)' }))
       .catch(conflict('storeId is already taken'));
+    // OTA targets: one thing group for the store's gateways, one for its Premium modules.
+    for (const cls of ['gateway', 'module_premium'] as const) {
+      await iot
+        .send(new CreateThingGroupCommand({ thingGroupName: storeGroup(storeId, cls), tags: [{ Key: 'kinga:orgId', Value: orgId }, { Key: 'kinga:storeId', Value: storeId }] }))
+        .catch((err) => {
+          if ((err as { name?: string }).name !== 'ResourceAlreadyExistsException') throw err;
+        });
+    }
+    await appendChained(orgStream(orgId), { actor: p.sub, action: 'store_created', storeId, region, settings });
     return json(201, store);
   },
 
@@ -128,6 +143,7 @@ export const handler = router({
       )
       .catch(conflict('store changed since it was read; retry'));
     clearStoreCache();
+    await appendChained(orgStream(store.orgId), { actor: p.sub, action: 'store_updated', storeId, changes: req });
     return json(200, updated);
   },
 
@@ -156,6 +172,7 @@ export const handler = router({
         if ((err as { name?: string }).name === 'UsernameExistsException') throw new HttpError(409, 'user already exists');
         throw err;
       });
+    await appendChained(orgStream(orgId), { actor: p.sub, action: 'user_invited', username: res.User?.Username });
     // New users start with no roles; grant them with PUT .../access.
     return json(201, { username: res.User?.Username, orgId, roles: [], stores: [] });
   },
@@ -212,7 +229,7 @@ export const handler = router({
         ExpressionAttributeValues: { ':t': Date.now() },
       }),
     );
-    console.log(JSON.stringify({ level: 'info', msg: 'access changed', orgId, username, by: p.sub, roles, stores }));
+    await appendChained(orgStream(orgId), { actor: p.sub, action: 'access_changed', username, before: { roles: current.roles, stores: current.stores }, after: { roles, stores } });
     return json(200, { username, orgId, roles, stores, note: 'takes effect at the user’s next sign-in or token refresh' });
   },
 });

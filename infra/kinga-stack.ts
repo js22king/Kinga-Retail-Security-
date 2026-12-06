@@ -7,8 +7,8 @@ import * as cwActions from 'aws-cdk-lib/aws-cloudwatch-actions';
 import * as events from 'aws-cdk-lib/aws-events';
 import * as targets from 'aws-cdk-lib/aws-events-targets';
 import * as apigw from 'aws-cdk-lib/aws-apigatewayv2';
-import { HttpJwtAuthorizer } from 'aws-cdk-lib/aws-apigatewayv2-authorizers';
-import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
+import { HttpJwtAuthorizer, WebSocketLambdaAuthorizer } from 'aws-cdk-lib/aws-apigatewayv2-authorizers';
+import { HttpLambdaIntegration, WebSocketLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import * as firehose from 'aws-cdk-lib/aws-kinesisfirehose';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as iot from 'aws-cdk-lib/aws-iot';
@@ -72,6 +72,8 @@ export class KingaStack extends Stack {
       STAGING_BUCKET: data.stagingBucket.bucketName,
       VAULT_BUCKET: data.vaultBucket.bucketName,
       INVENTORY_BUCKET: data.inventoryBucket.bucketName,
+      FIRMWARE_BUCKET: data.firmwareBucket.bucketName,
+      ACCOUNT_ID: this.account,
       EVIDENCE_SIGNING_KEY_ID: data.evidenceSigningKey.keyArn,
       OBJECT_LOCK_MODE: prod ? 'COMPLIANCE' : 'GOVERNANCE',
       IOT_DATA_ENDPOINT: iotEndpoint,
@@ -120,6 +122,14 @@ export class KingaStack extends Stack {
     const inventoryImport = fn('inventory-import', { timeout: Duration.minutes(5), memorySize: 2048 });
     const adminApi = fn('admin-api');
     const analyticsApi = fn('analytics-api', { timeout: Duration.seconds(29), memorySize: 1024 });
+    const cadExport = fn('cad-export', { timeout: Duration.seconds(60) });
+    const transfersApi = fn('transfers-api', { timeout: Duration.seconds(29) });
+    const transitCheck = fn('transit-check', { timeout: Duration.seconds(60) });
+    const otaApi = fn('ota-api', { timeout: Duration.seconds(29), memorySize: 1024 });
+    const mapApi = fn('map-api', { timeout: Duration.seconds(29), memorySize: 1024 });
+    const auditApi = fn('audit-api', { timeout: Duration.seconds(29) });
+    const auditAnchor = fn('audit-anchor', { timeout: Duration.minutes(5) });
+    const meApi = fn('me-api', { timeout: Duration.seconds(29) });
 
     // ---------- Permissions (least privilege per function) ----------
     const t = data;
@@ -140,8 +150,17 @@ export class KingaStack extends Stack {
     for (const f of [steps, purge, commit]) {
       t.incidents.grantReadWriteData(f);
       t.devices.grantReadWriteData(f);
-      t.custody.grantReadWriteData(f);
     }
+    // Hash-chained audit and custody log: every writer needs the log and its heads.
+    const auditWriters = [steps, commit, incidentsApi, cadExport, adminApi, transfersApi, otaApi, mapApi];
+    for (const f of auditWriters) {
+      t.auditLog.grantReadWriteData(f);
+      t.auditHeads.grantReadWriteData(f);
+    }
+    t.auditLog.grantReadData(auditApi);
+    t.auditHeads.grantReadData(auditAnchor);
+    // Live feed writers.
+    for (const f of [ingestAlert, ingestLocation, ingestHeartbeat, ingestGateway, watchdog]) t.storeFeed.grantWriteData(f);
     for (const f of [purge, commit]) {
       t.incidentEvents.grantReadWriteData(f);
       t.breadcrumbs.grantReadWriteData(f);
@@ -162,7 +181,52 @@ export class KingaStack extends Stack {
     ingestLocation.addToRolePolicy(new iam.PolicyStatement({ actions: ['geo:BatchUpdateDevicePosition'], resources: [tracker.attrArn] }));
 
     t.incidents.grantReadWriteData(incidentsApi);
-    t.custody.grantWriteData(incidentsApi);
+    t.breadcrumbs.grantReadData(incidentsApi);
+    for (const f of [incidentsApi, cadExport]) {
+      t.breadcrumbs.grantReadData(f);
+      t.stores.grantReadData(f);
+    }
+    t.incidents.grantReadWriteData(cadExport);
+    data.vaultBucket.grantPut(cadExport);
+    cadExport.addToRolePolicy(new iam.PolicyStatement({ actions: ['secretsmanager:GetSecretValue'], resources: [`arn:${this.partition}:secretsmanager:${this.region}:${this.account}:secret:kinga/cad/*`] }));
+
+    // Transit: ingest paths read transfers and move modules on arrival.
+    for (const f of [ingestAlert, ingestHeartbeat, ingestLocation]) {
+      t.transfers.grantReadWriteData(f);
+      bus.grantPutEventsTo(f);
+    }
+    t.devices.grantReadWriteData(ingestHeartbeat);
+    for (const tbl of [t.transfers, t.devices]) tbl.grantReadWriteData(transfersApi);
+    t.stores.grantReadData(transfersApi);
+    t.transfers.grantReadWriteData(transitCheck);
+    bus.grantPutEventsTo(transitCheck);
+
+    // OTA: IoT Jobs against per-store thing groups.
+    for (const tbl of [t.firmware, t.otaDeployments, t.stores]) tbl.grantReadWriteData(otaApi);
+    data.firmwareBucket.grantReadWrite(otaApi);
+    const presignRole = new iam.Role(this, 'OtaPresignRole', { assumedBy: new iam.ServicePrincipal('iot.amazonaws.com') });
+    data.firmwareBucket.grantRead(presignRole);
+    otaApi.addEnvironment('OTA_PRESIGN_ROLE_ARN', presignRole.roleArn);
+    otaApi.addToRolePolicy(new iam.PolicyStatement({ actions: ['iam:PassRole'], resources: [presignRole.roleArn] }));
+    otaApi.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['iot:CreateJob', 'iot:DescribeJob', 'iot:CancelJob'],
+      resources: [`arn:${this.partition}:iot:${this.region}:${this.account}:job/kinga-*`, `arn:${this.partition}:iot:${this.region}:${this.account}:thinggroup/kinga-*`],
+    }));
+    adminApi.addToRolePolicy(new iam.PolicyStatement({ actions: ['iot:CreateThingGroup', 'iot:TagResource'], resources: [`arn:${this.partition}:iot:${this.region}:${this.account}:thinggroup/kinga-*`] }));
+
+    t.userPrefs.grantReadWriteData(meApi);
+    for (const tbl of [t.stores, t.incidents]) tbl.grantReadData(meApi);
+
+    // Map, asset finder, feed.
+    for (const tbl of [t.stores, t.gateways]) tbl.grantReadWriteData(mapApi);
+    for (const tbl of [t.devices, t.inventory, t.assignments, t.sightings, t.storeFeed]) tbl.grantReadData(mapApi);
+    t.sightings.grantWriteData(ingestGateway);
+    t.stores.grantReadData(auditApi);
+    t.incidents.grantReadData(auditApi);
+    data.vaultBucket.grantRead(auditApi);
+    data.vaultBucket.grantPut(auditAnchor);
+    auditAnchor.addToRolePolicy(new iam.PolicyStatement({ actions: ['s3:PutObjectRetention'], resources: [data.vaultBucket.arnForObjects('anchors/*')] }));
+    data.evidenceSigningKey.grant(auditAnchor, 'kms:Sign');
     for (const f of [incidentsApi, modulesApi, inventoryApi, adminApi, analyticsApi]) t.stores.grantReadData(f);
     for (const tbl of [t.devices, t.assignments, t.inventory]) tbl.grantReadWriteData(modulesApi);
     for (const tbl of [t.inventory, t.inventoryUploads]) {
@@ -181,7 +245,7 @@ export class KingaStack extends Stack {
     for (const tbl of [t.incidents, t.tombstones, t.devices, t.gateways]) tbl.grantReadData(analyticsApi);
 
     // ---------- Incident state machine ----------
-    const stateMachine = this.incidentStateMachine(steps, purge, commit);
+    const stateMachine = this.incidentStateMachine(steps, purge, commit, cadExport);
     stateMachine.grantStartExecution(ingestAlert);
     stateMachine.grantStartExecution(ingestLocation);
     stateMachine.grantStartExecution(watchdog);
@@ -236,6 +300,8 @@ export class KingaStack extends Stack {
     });
 
     new events.Rule(this, 'WatchdogSchedule', { schedule: events.Schedule.rate(Duration.minutes(1)), targets: [new targets.LambdaFunction(watchdog)] });
+    new events.Rule(this, 'TransitCheck', { schedule: events.Schedule.rate(Duration.minutes(15)), targets: [new targets.LambdaFunction(transitCheck)] });
+    new events.Rule(this, 'AuditAnchorNightly', { schedule: events.Schedule.cron({ minute: '30', hour: '6' }), targets: [new targets.LambdaFunction(auditAnchor)] });
     new events.Rule(this, 'BatteryNightly', { schedule: events.Schedule.cron({ minute: '15', hour: '7' }), targets: [new targets.LambdaFunction(batteryEstimate)] });
 
     // ---------- Users and roles ----------
@@ -283,19 +349,53 @@ export class KingaStack extends Stack {
       corsPreflight: { allowOrigins: ['*'], allowHeaders: ['authorization', 'content-type'], allowMethods: [apigw.CorsHttpMethod.ANY] },
     });
     const routes: [lambda.IFunction, string[]][] = [
-      [incidentsApi, ['GET /stores/{storeId}/incidents', 'GET /incidents/{incidentId}', 'POST /incidents/{incidentId}/actions']],
+      [incidentsApi, ['GET /stores/{storeId}/incidents', 'GET /incidents/{incidentId}', 'POST /incidents/{incidentId}/actions', 'POST /incidents/{incidentId}/acknowledge', 'GET /incidents/{incidentId}/cad']],
+      [meApi, ['GET /me', 'GET /me/preferences', 'PUT /me/preferences', 'GET /orgs/{orgId}/evidence']],
       [modulesApi, ['POST /stores/{storeId}/modules', 'GET /stores/{storeId}/modules', 'POST /stores/{storeId}/modules/{moduleId}/assign', 'POST /stores/{storeId}/pallets', 'POST /stores/{storeId}/modules/{moduleId}/release']],
       [inventoryApi, ['POST /stores/{storeId}/inventory/uploads', 'GET /stores/{storeId}/inventory/uploads/{uploadId}', 'POST /stores/{storeId}/inventory/uploads/{uploadId}/apply', 'GET /stores/{storeId}/inventory', 'GET /stores/{storeId}/inventory/barcode/{upc}']],
       [adminApi, ['POST /orgs', 'GET /orgs/{orgId}/stores', 'POST /orgs/{orgId}/stores', 'GET /stores/{storeId}', 'PATCH /stores/{storeId}', 'POST /orgs/{orgId}/users', 'GET /orgs/{orgId}/users/{username}', 'PUT /orgs/{orgId}/users/{username}/access']],
+      [cadExport, []],
+      [transfersApi, ['POST /orgs/{orgId}/transfers', 'GET /orgs/{orgId}/transfers', 'GET /transfers/{transferId}', 'POST /transfers/{transferId}/receive', 'POST /transfers/{transferId}/cancel']],
+      [otaApi, ['POST /orgs/{orgId}/firmware', 'POST /orgs/{orgId}/firmware/{firmwareId}/ready', 'GET /orgs/{orgId}/firmware', 'POST /orgs/{orgId}/ota/deployments', 'GET /orgs/{orgId}/ota/deployments', 'GET /ota/deployments/{deploymentId}', 'POST /ota/deployments/{deploymentId}/cancel']],
+      [mapApi, ['PUT /stores/{storeId}/floor-plan', 'PUT /stores/{storeId}/gateways/{gatewayId}', 'GET /stores/{storeId}/map', 'GET /stores/{storeId}/locate', 'GET /stores/{storeId}/feed']],
+      [auditApi, ['GET /orgs/{orgId}/audit', 'GET /incidents/{incidentId}/custody']],
       [analyticsApi, ['GET /orgs/{orgId}/analytics/overview', 'GET /orgs/{orgId}/analytics/handoffs', 'GET /orgs/{orgId}/analytics/recovered', 'GET /orgs/{orgId}/analytics/mesh', 'GET /orgs/{orgId}/analytics/users']],
     ];
+    api.addRoutes({ path: '/legal/disclaimer', methods: [apigw.HttpMethod.GET], integration: new HttpLambdaIntegration('DisclaimerIntegration', mapApi), authorizer: new apigw.HttpNoneAuthorizer() });
     for (const [handler, keys] of routes) {
+      if (!keys.length) continue;
       const integration = new HttpLambdaIntegration(`${handler.node.id}Integration`, handler);
       for (const key of keys) {
         const [method, routePath] = key.split(' ') as [string, string];
         api.addRoutes({ path: routePath, methods: [method as apigw.HttpMethod], integration });
       }
     }
+
+    // ---------- Realtime push (WebSocket) ----------
+    const wsAuth = fn('ws-authorizer', { env: { USER_POOL_ID: userPool.userPoolId, USER_POOL_CLIENT_ID: client.userPoolClientId } });
+    const wsConnect = fn('ws-connect');
+    const wsBroadcast = fn('ws-broadcast', { timeout: Duration.seconds(30) });
+    data.connections.grantReadWriteData(wsConnect);
+    data.connections.grantReadWriteData(wsBroadcast);
+    data.stores.grantReadData(wsBroadcast);
+    const wsApi = new apigw.WebSocketApi(this, 'RealtimeApi', {
+      connectRouteOptions: {
+        integration: new WebSocketLambdaIntegration('WsConnect', wsConnect),
+        authorizer: new WebSocketLambdaAuthorizer('WsAuthorizer', wsAuth, { identitySource: ['route.request.querystring.token'] }),
+      },
+      disconnectRouteOptions: { integration: new WebSocketLambdaIntegration('WsDisconnect', wsConnect) },
+      defaultRouteOptions: { integration: new WebSocketLambdaIntegration('WsDefault', wsConnect), returnResponse: true },
+    });
+    const wsStage = new apigw.WebSocketStage(this, 'RealtimeStage', { webSocketApi: wsApi, stageName: 'live', autoDeploy: true });
+    wsStage.grantManagementApiAccess(wsBroadcast);
+    wsBroadcast.addEnvironment('WS_ENDPOINT', wsStage.callbackUrl);
+    new events.Rule(this, 'RealtimeFanout', {
+      eventBus: bus,
+      eventPattern: { source: ['kinga.incidents', 'kinga.modules', 'kinga.transfers'] },
+      targets: [new targets.LambdaFunction(wsBroadcast, { retryAttempts: 2 })],
+    });
+    bus.grantPutEventsTo(purge);
+    new CfnOutput(this, 'RealtimeUrl', { value: wsStage.url });
 
     // ---------- Alarms ----------
     const alarm = (name: string, metric: cloudwatch.IMetric, threshold = 1) =>
@@ -304,6 +404,15 @@ export class KingaStack extends Stack {
     alarm('IngestAlertErrors', ingestAlert.metricErrors({ period: Duration.minutes(1) }));
     alarm('PurgeFailures', purge.metricErrors({ period: Duration.minutes(5) }));
     alarm('CommitFailures', commit.metricErrors({ period: Duration.minutes(5) }));
+    alarm('CadExportFailures', cadExport.metricErrors({ period: Duration.minutes(5) }));
+    const cadPushFailed = new logs.MetricFilter(this, 'CadPushFailedFilter', {
+      logGroup: cadExport.logGroup,
+      metricNamespace: 'Kinga',
+      metricName: 'CadHandoffFailed',
+      filterPattern: logs.FilterPattern.literal('"CAD_HANDOFF_FAILED"'),
+      metricValue: '1',
+    });
+    alarm('CadHandoffFailed', cadPushFailed.metric({ period: Duration.minutes(5), statistic: 'Sum' }));
     alarm('IncidentWorkflowFailures', stateMachine.metricFailed({ period: Duration.minutes(5) }));
 
     new CfnOutput(this, 'ApiUrl', { value: api.apiEndpoint });
@@ -322,7 +431,7 @@ export class KingaStack extends Stack {
    *                   │   stolen ─▶ Commit ─▶ AwaitRecovery ──timeout──▶ AutoClose ─▶ Seal
    *                                                 └ recovered / close ─▶ ApplyEnd ─▶ Seal
    */
-  private incidentStateMachine(steps: lambda.IFunction, purge: lambda.IFunction, commit: lambda.IFunction): sfn.StateMachine {
+  private incidentStateMachine(steps: lambda.IFunction, purge: lambda.IFunction, commit: lambda.IFunction, cad: lambda.IFunction): sfn.StateMachine {
     const invoke = (id: string, fnc: lambda.IFunction, payload: Record<string, unknown>, resultPath: string | typeof sfn.JsonPath.DISCARD = sfn.JsonPath.DISCARD) =>
       new tasks.LambdaInvoke(this, id, {
         lambdaFunction: fnc,
@@ -353,7 +462,17 @@ export class KingaStack extends Stack {
     const recoveryChoice = new sfn.Choice(this, 'RecoveryDecision')
       .when(sfn.Condition.or(sfn.Condition.stringEquals('$.recovery.action', 'recovered'), sfn.Condition.stringEquals('$.recovery.action', 'close')), applyEnd)
       .otherwise(awaitRecovery);
-    const commitStolen = invoke('CommitEvidence', commit, { op: 'commit', incidentId, decision: sfn.JsonPath.objectAt('$.decision') }).next(awaitRecovery);
+    // CAD handoff never blocks the case: a failed push is logged, alarmed and retried by hand.
+    const cadHandoff = new tasks.LambdaInvoke(this, 'CadHandoff', {
+      lambdaFunction: cad,
+      payload: sfn.TaskInput.fromObject({ incidentId }),
+      payloadResponseOnly: true,
+      resultPath: '$.cad',
+      retryOnServiceExceptions: true,
+    });
+    cadHandoff.addCatch(awaitRecovery, { errors: ['States.ALL'], resultPath: '$.cadError' });
+    cadHandoff.next(awaitRecovery);
+    const commitStolen = invoke('CommitEvidence', commit, { op: 'commit', incidentId, decision: sfn.JsonPath.objectAt('$.decision') }).next(cadHandoff);
     awaitRecovery.next(recoveryChoice);
 
     const prepareWait = invoke('PrepareWait', steps, { op: 'prepareWait', incidentId }, '$.wait');
