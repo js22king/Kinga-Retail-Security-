@@ -8,12 +8,15 @@ import { getIncident } from '../lib/incidents.js';
 import { appendCustody } from '../lib/custody.js';
 import { allowedActions, prefillItemsTaken, roleMayPerform, validateDecision, type IncidentRecord, type MonitorDecision } from '../domain/incident.js';
 import type { Principal } from '../domain/rbac.js';
+import { buildCadText, buildEido } from '../domain/cad.js';
+import { cadInput } from './cad-export.js';
 
 /**
  * Monitor console API.
  *   GET  /stores/{storeId}/incidents         queue for a store (newest first)
  *   GET  /incidents/{incidentId}             detail, allowed actions, pre-filled Stolen item list
  *   POST /incidents/{incidentId}/actions     confirm_subject | false_alarm | no_theft | stolen | recovered | close
+ *   GET  /incidents/{incidentId}/cad?format=eido|text   CAD export (committed incidents only)
  *
  * Decisions resume the incident's Step Functions execution through its task token. The token is
  * claimed with a conditional write first, so two monitors pressing at once cannot both win.
@@ -41,6 +44,16 @@ export const handler = router({
       stolen: incident.stolen,
       prefillItemsTaken: prefillItemsTaken(incident.modules),
     });
+  },
+
+  'GET /incidents/{incidentId}/cad': async (event, p) => {
+    const incident = await loadAuthorized(pathParam(event, 'incidentId'), p);
+    if (!incident.committed) throw new HttpError(409, 'CAD export is only available after Stolen is confirmed');
+    const input = await cadInput(incident);
+    if (event.queryStringParameters?.format === 'text') {
+      return { statusCode: 200, headers: { 'content-type': 'text/plain; charset=utf-8' }, body: buildCadText(input) };
+    }
+    return json(200, buildEido(input));
   },
 
   'POST /incidents/{incidentId}/actions': async (event, p) => {

@@ -157,6 +157,11 @@ export interface GatewayRecord {
   /** Neighbouring gateways this one hears, for the mesh topology view. */
   neighbors?: { gatewayId: string; rssi: number }[];
   zone?: string;
+  /** Map placement, set by an admin (PUT /stores/{storeId}/gateways/{gatewayId}). */
+  x?: number;
+  y?: number;
+  floor?: number;
+  label?: string;
 }
 
 export const HIGH_PACKET_LOSS_PCT = 5;

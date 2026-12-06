@@ -5,6 +5,8 @@ import { epochSeconds, tables } from '../lib/env.js';
 import { isConditionalFailure } from '../lib/ddb-util.js';
 import { verifyModuleMessage } from '../lib/devices.js';
 import { log } from '../lib/log.js';
+import { noteHeard } from '../lib/transit.js';
+import { pushFeed } from '../lib/feed.js';
 import { parseTopic } from '../domain/topics.js';
 import { BATTERY_ALERT_LEVELS, crossedAlertLevel } from '../domain/battery.js';
 import type { HeartbeatPayload } from '../domain/types.js';
@@ -26,6 +28,7 @@ export async function handler(event: HeartbeatPayload & { topic: string }) {
   const v = await verifyModuleMessage(event as unknown as Record<string, unknown>, { storeId: topic.storeId, moduleId: topic.sourceId }, now, 'none');
   if (!v.ok) return reject(v.reason, topic.sourceId);
   const device = v.device;
+  if (device.transferId) await noteHeard(device, topic.storeId, now);
 
   // A fresh battery (swap) resets the alert level so the next drain alerts again.
   const swapped = device.batteryAlertLevel !== undefined && pct > Math.max(...BATTERY_ALERT_LEVELS);
@@ -91,6 +94,7 @@ export async function handler(event: HeartbeatPayload & { topic: string }) {
       }),
     );
     log('info', 'battery alert', { moduleId: device.moduleId, pct, level });
+    await pushFeed(device.storeId, 'battery', `Module ${device.displayId ?? device.moduleId} battery at ${pct}%: ${level <= 10 ? 'replace now' : 'plan a swap'}`, { moduleId: device.moduleId }, now);
   }
   return { status: 'ok', level };
 }

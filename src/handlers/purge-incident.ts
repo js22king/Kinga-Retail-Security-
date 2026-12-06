@@ -24,7 +24,7 @@ export interface PurgeInput {
  * purge-incident. False alarm, no theft, or decision window expired. Deletes every staged object
  * and version, the incident's DynamoDB items, stops Premium tracking, schedules the per-incident KMS
  * key for deletion (crypto-shredding: a missed copy becomes unreadable), and writes one tombstone
- * with no images, faces or plates. Idempotent so Step Functions can retry it.
+ * with no images, faces or plates. The hash-chained custody log (operator actions only) is kept. Idempotent so Step Functions can retry it.
  *
  * Later slices add: delete the per-incident Rekognition collection and stop the Kinesis Video
  * streams the incident opened.
@@ -62,7 +62,7 @@ export async function handler(input: PurgeInput) {
   const objects = await deleteAllVersions(env('STAGING_BUCKET'), stagingPrefix(incidentId));
   const events = await deletePartition(tables.incidentEvents, 'incidentId', 'sk', incidentId);
   const fixes = await deletePartition(tables.breadcrumbs, 'incidentId', 'sk', incidentId);
-  await deletePartition(tables.custody, 'incidentId', 'sk', incidentId);
+  // The custody chain holds operator actions only (no media) and is immutable, so it is kept.
 
   if (incident.kmsKeyId) {
     await kms

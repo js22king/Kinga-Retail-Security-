@@ -40,15 +40,17 @@ export type Permission =
   | 'incident:recover'
   | 'watchlist:manage'
   | 'analytics:read'
-  | 'audit:read';
+  | 'audit:read'
+  | 'ota:manage'
+  | 'transfer:manage';
 
 const GRANTS: Record<Role, readonly Permission[]> = {
-  platform_admin: ['org:manage', 'store:create', 'store:update', 'store:read', 'user:manage', 'module:register', 'module:read', 'inventory:read', 'analytics:read', 'audit:read'],
-  org_admin: ['store:create', 'store:update', 'store:read', 'user:manage', 'module:register', 'module:assign', 'module:read', 'inventory:upload', 'inventory:read', 'incident:read', 'analytics:read', 'audit:read'],
+  platform_admin: ['org:manage', 'store:create', 'store:update', 'store:read', 'user:manage', 'module:register', 'module:read', 'inventory:read', 'analytics:read', 'audit:read', 'ota:manage'],
+  org_admin: ['store:create', 'store:update', 'store:read', 'user:manage', 'module:register', 'module:assign', 'module:read', 'inventory:upload', 'inventory:read', 'incident:read', 'analytics:read', 'audit:read', 'ota:manage', 'transfer:manage'],
   security_admin: ['store:read', 'watchlist:manage', 'incident:read'],
   monitor: ['store:read', 'module:read', 'inventory:read', 'incident:read', 'incident:decide', 'incident:recover'],
-  regional_manager: ['store:read', 'module:assign', 'module:read', 'inventory:upload', 'inventory:read', 'incident:read', 'incident:recover', 'analytics:read'],
-  store_manager: ['store:read', 'module:assign', 'module:read', 'inventory:upload', 'inventory:read', 'incident:read', 'incident:recover', 'analytics:read'],
+  regional_manager: ['store:read', 'transfer:manage', 'module:assign', 'module:read', 'inventory:upload', 'inventory:read', 'incident:read', 'incident:recover', 'analytics:read'],
+  store_manager: ['store:read', 'transfer:manage', 'module:assign', 'module:read', 'inventory:upload', 'inventory:read', 'incident:read', 'incident:recover', 'analytics:read'],
   staff: ['store:read', 'module:assign', 'module:read', 'inventory:read', 'incident:read', 'incident:recover'],
   police: ['incident:read', 'incident:recover'],
 };

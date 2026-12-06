@@ -5,6 +5,7 @@ Backend for a silent retail alarm: tamper modules on displays, BLE-to-Wi-Fi gate
 - [Architecture summary and code map](docs/ARCHITECTURE.md)
 - [Multi-store framework and roles](docs/multi-store-rbac.md)
 - [HTTP API and device messages](docs/api.md)
+- [Limitation of liability](docs/LEGAL-DISCLAIMER.md)
 - [Original architecture notes](architecture.md)
 
 ## Stack

@@ -28,6 +28,9 @@ This page has three parts: the product summary (Josh King's own text), the decis
 - **Watchlist checks only the confirmed incident subject**, never every shopper (later slice, separate account).
 - **Gateways keep a cellular backup** so cutting the store network cannot silence alerts.
 - **The Standard tier covers the parking lot wherever gateways reach.**
+- **Rolling video buffer, 7 days.** The on-site buffer keeps general footage, non-indexed, and overwrites it after `videoBufferDays` (default 7, per store). Nothing leaves the store unless an incident needs it.
+- **Only a confirmed Stolen preserves footage permanently.** A tamper alone, even a real one, stays temporary and purges on false alarm or no theft. (Josh King, 2026-12-06.)
+- **Every action is on a tamper-evident log.** Custody per incident and admin actions per organization are hash-chained, and the chain heads are anchored nightly into the Object Lock vault. Purging an incident deletes its data but keeps its custody chain, which holds operator actions only.
 
 ## Multi-store framework
 
@@ -78,6 +81,13 @@ Module ──BLE──▶ Gateway ──Wi-Fi/LTE──▶ AWS IoT Core
 | Battery % and life estimate | `src/handlers/ingest-heartbeat.ts`, `src/handlers/battery-estimate.ts` |
 | Multi-store, central admin, roles | `src/domain/rbac.ts`, `src/domain/store.ts`, `src/handlers/admin-api.ts`, `src/lib/http.ts` |
 | Analytics dashboard | `src/domain/analytics.ts`, `src/handlers/analytics-api.ts` |
+| CAD export | `src/domain/cad.ts`, `src/handlers/cad-export.ts`, `GET /incidents/{id}/cad` |
+| Compliance audit log | `src/domain/audit.ts`, `src/lib/chain.ts`, `src/handlers/audit-api.ts`, `src/handlers/audit-anchor.ts` |
+| Gateway mesh and packet loss | `src/handlers/ingest-gateway-status.ts`, `meshTopology` in `src/domain/analytics.ts` |
+| OTA firmware | `src/domain/ota.ts`, `src/handlers/ota-api.ts` |
+| Inter-store transit | `src/domain/transfer.ts`, `src/lib/transit.ts`, `src/handlers/transfers-api.ts`, `src/handlers/transit-check.ts` |
+| Store map, asset finder, live feed | `src/domain/location.ts`, `src/handlers/map-api.ts`, `src/lib/feed.ts` |
+| Liability disclaimer | `src/domain/legal.ts`, [LEGAL-DISCLAIMER.md](LEGAL-DISCLAIMER.md) |
 
 ## Not built yet
 
@@ -85,9 +95,8 @@ Module ──BLE──▶ Gateway ──Wi-Fi/LTE──▶ AWS IoT Core
 |---|---|
 | AI video (identify, track, backtrack, plates) | Edge box with ring buffer, Kinesis Video Streams on demand, re-ID model |
 | Watchlist | Separate AWS account, Rekognition collection, two-person enrollment |
-| CAD export and police bundle | Next PR: standardized incident log for CAD, ZIP bundle with index page |
-| Immutable compliance audit log | Next PR: hash-chained audit log in the vault account |
-| OTA firmware | Next PR: AWS IoT Jobs for modules and gateways |
-| Inter-store transit mode | Next PR: transfer manifests that keep modules armed between stores |
+| Police ZIP bundle with index page | CAD export is built; the ZIP and its index page come with the video pipeline |
+| Edge box and 7-day buffer | The setting exists; the edge box that enforces it and reports buffer health is not built |
+| EIDO schema validation | The CAD JSON follows EIDO's structure but is not validated against NENA's schema; check with each agency's CAD vendor |
 | Monitor escalation after 60 s | Wait-for-callback step per roster entry |
 | Separate evidence-vault account | The vault is a bucket in the same stack today; move it to its own account before production |

@@ -1,4 +1,7 @@
 import { GetCommand, PutCommand } from '@aws-sdk/lib-dynamodb';
+import { batchWrite } from '../lib/ddb-util.js';
+import { epochSeconds } from '../lib/env.js';
+import { pushFeed } from '../lib/feed.js';
 import { ddb } from '../lib/aws.js';
 import { tables } from '../lib/env.js';
 import { log } from '../lib/log.js';
@@ -15,6 +18,8 @@ interface GatewayStatusPayload {
   packetsReceived?: number;
   packetsExpected?: number;
   neighbors?: { gatewayId: string; rssi: number }[];
+  /** Strongest module signals heard this interval, for the store map. */
+  modules?: { moduleId: string; rssi: number }[];
   firmwareVersion?: string;
   zone?: string;
 }
@@ -37,11 +42,17 @@ export async function handler(event: GatewayStatusPayload) {
   }
   const loss = packetLoss(Number(event.packetsReceived), Number(event.packetsExpected));
   const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+  const now = Date.now();
   const record: GatewayRecord & { firmwareVersion?: string } = {
+    // Map placement is set by admins and must survive status updates.
+    x: prev?.x,
+    y: prev?.y,
+    floor: prev?.floor,
+    label: prev?.label,
     gatewayId: topic.sourceId,
     storeId: topic.storeId,
-    zone: typeof event.zone === 'string' ? event.zone : prev?.zone,
-    lastSeenAt: Date.now(),
+    zone: prev?.zone ?? (typeof event.zone === 'string' ? event.zone : undefined),
+    lastSeenAt: now,
     wifiRssi: num(event.wifiRssi),
     uplink: event.uplink === 'cellular' ? 'cellular' : 'wifi',
     cellularRssi: num(event.cellularRssi),
@@ -54,5 +65,20 @@ export async function handler(event: GatewayStatusPayload) {
     firmwareVersion: typeof event.firmwareVersion === 'string' ? event.firmwareVersion.slice(0, 64) : undefined,
   };
   await ddb.send(new PutCommand({ TableName: tables.gateways, Item: record }));
+
+  const heard = (Array.isArray(event.modules) ? event.modules : [])
+    .filter((m) => typeof m?.moduleId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(m.moduleId) && Number.isFinite(m.rssi))
+    .slice(0, 200);
+  await batchWrite(
+    tables.sightings,
+    heard.map((m) => ({ PutRequest: { Item: { moduleId: m.moduleId, gatewayId: topic.sourceId, storeId: topic.storeId, rssi: m.rssi, at: now, expiresAt: epochSeconds(now + 15 * 60_000) } } })),
+  );
+
+  if (prev?.lastSeenAt && now - prev.lastSeenAt > 5 * 60_000) {
+    await pushFeed(topic.storeId, 'gateway', `Gateway ${prev.label ?? topic.sourceId} back online`, { gatewayId: topic.sourceId }, now);
+  }
+  if (loss !== undefined && loss >= 20) {
+    await pushFeed(topic.storeId, 'gateway', `Gateway ${prev?.label ?? topic.sourceId} losing ${loss}% of module packets`, { gatewayId: topic.sourceId }, now);
+  }
   return { status: 'ok', packetLossPct: loss };
 }

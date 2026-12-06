@@ -18,12 +18,12 @@ Roles are Cognito groups. Store scope is `custom:stores`: a comma-separated list
 | Role | Scope | Can |
 |---|---|---|
 | `platform_admin` | all | Create organizations, manage any store or user |
-| `org_admin` | whole org | Central admin: stores, settings, users, modules, inventory, analytics, user audit |
+| `org_admin` | whole org | Central admin: stores, settings, users, modules, inventory, analytics, audit log, OTA, transfers |
 | `security_admin` | whole org | Watchlist management (later slice), read incidents |
-| `regional_manager` | listed stores | Analytics, incidents (read, mark recovered), inventory, modules |
-| `store_manager` | listed stores | Same as regional manager for their store |
+| `regional_manager` | listed stores | Analytics, incidents (read, mark recovered), inventory, modules, transfers |
+| `store_manager` | listed stores | Same as regional manager for their store (transfers out of it, final receipt into it) |
 | `monitor` | listed stores or `*` | Confirm subject, false alarm, no theft, **Stolen**, recovered, close |
-| `staff` | listed stores | Tag and release modules, pallet mode, inventory search, read incidents, mark recovered |
+| `staff` | listed stores | Tag and release modules, pallet mode, inventory search, receiving scans, read incidents, mark recovered |
 | `police` | listed stores | Read shared incidents, mark recovered |
 
 The permission table is `GRANTS` in `src/domain/rbac.ts`. Only `monitor` can press Stolen. An org admin cannot grant `platform_admin`.
@@ -54,5 +54,8 @@ Access changes take effect at the user's next sign-in or token refresh (ID token
 | `evidenceRetentionDays` | 365 | 30 to 3650 |
 | `customerAlertsEnabled` | false | Large-format stores only; always human-approved |
 | `ackTimeoutSeconds` | 60 | 15 to 600 |
+| `videoBufferDays` | 7 | 1 to 30; only a confirmed Stolen preserves footage |
+| `cadFormat` | `eido` | `eido` or `text` |
+| `cadEndpointUrl`, `cadSecretArn`, `cadAgencyName` | unset | HTTPS only; the secret (under `kinga/cad/`) signs pushes with HMAC-SHA256 |
 
 These defaults are an engineering summary for counsel, not legal advice.

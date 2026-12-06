@@ -2,6 +2,7 @@ import type { EventBridgeEvent } from 'aws-lambda';
 import { openOrJoinIncident } from '../lib/incidents.js';
 import { verifyModuleMessage, getDevice } from '../lib/devices.js';
 import { log } from '../lib/log.js';
+import { markTampered, noteHeard } from '../lib/transit.js';
 import { parseTopic } from '../domain/topics.js';
 import { MODULE_ALERT_TYPES, type AlertEventType, type ModuleAlertPayload, type PerimeterAlertPayload } from '../domain/types.js';
 
@@ -57,6 +58,12 @@ async function handleIot(event: IotAlert, now: number): Promise<IngestResult> {
   if (!v.ok) return reject(v.reason, { moduleId: topic.sourceId, storeId: topic.storeId });
 
   try {
+    if (v.device.transferId) {
+      await noteHeard(v.device, topic.storeId, now);
+      // Leaving the source store is the point of a transfer.
+      if (payload.eventType === 'left_zone') return { status: 'ignored', reason: 'in_transit' };
+      await markTampered(v.device, now);
+    }
     // Released (disarmed) modules are being removed on purpose: no alert, unless already in an incident.
     if (!v.device.armed && !v.device.openIncidentId) {
       log('info', 'alert from released module ignored', { moduleId: v.device.moduleId, eventType: payload.eventType });
@@ -70,7 +77,7 @@ async function handleIot(event: IotAlert, now: number): Promise<IngestResult> {
       sourceId: v.device.moduleId,
       device: v.device,
       at: now,
-      detail: { deviceTs: payload.deviceTs, seq: payload.seq, battery: payload.battery, displayId: payload.displayId },
+      detail: { deviceTs: payload.deviceTs, seq: payload.seq, battery: payload.battery, displayId: payload.displayId, transferId: v.device.transferId },
     });
     return done(res);
   } catch (err) {

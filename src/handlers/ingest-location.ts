@@ -6,12 +6,14 @@ import { tables } from '../lib/env.js';
 import { verifyModuleMessage } from '../lib/devices.js';
 import { getIncident, openOrJoinIncident } from '../lib/incidents.js';
 import { log } from '../lib/log.js';
+import { epochSeconds } from '../lib/env.js';
 import { moduleCommandTopic, parseTopic } from '../domain/topics.js';
 import type { GnssFix, LocationPayload } from '../domain/types.js';
 
 /** After a stop, fixes still in flight are ignored for this long while the stop is re-sent. */
 const STOP_GRACE_MS = 10 * 60 * 1000;
 const MAX_FIXES_PER_MESSAGE = 120;
+const TRANSIT_ROUTE_RETENTION_MS = 90 * 86_400_000;
 
 /**
  * ingest-location. IoT rule `SELECT *, topic() AS topic FROM 'stores/+/modules/+/location'`.
@@ -36,6 +38,25 @@ export async function handler(event: LocationPayload & { topic: string }) {
     if (!device.openIncidentId && device.stopTrackingAt && now - device.stopTrackingAt < STOP_GRACE_MS) {
       await sendStop(device.storeId, device.moduleId);
       return { status: 'ignored', reason: 'tracking_stopped' };
+    }
+
+    if (!device.openIncidentId && device.transferId) {
+      // Expected movement between stores: keep the route on the transfer, not an incident.
+      for (const fix of fixes) {
+        await ddb.send(
+          new PutCommand({
+            TableName: tables.breadcrumbs,
+            Item: {
+              incidentId: `transfer#${device.transferId}`,
+              sk: `${String(fix.ts).padStart(15, '0')}#${device.moduleId}`,
+              moduleId: device.moduleId,
+              ...fix,
+              expiresAt: epochSeconds(now + TRANSIT_ROUTE_RETENTION_MS),
+            },
+          }),
+        );
+      }
+      return { status: 'ok', transferId: device.transferId, fixes: fixes.length };
     }
 
     if (!device.openIncidentId) {

@@ -63,5 +63,6 @@ export function newAssignment(input: {
     assignedBy: input.assignedBy,
     startedAt: input.now,
     palletSessionId: input.palletSessionId,
+    storeSku: `${input.storeId}#${input.sku}`,
   };
 }

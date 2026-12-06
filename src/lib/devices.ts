@@ -45,7 +45,8 @@ export async function verifyModuleMessage(
   if (moduleId !== topic.moduleId || storeId !== topic.storeId) return { ok: false, reason: 'topic_mismatch' };
   const device = await getDevice(moduleId);
   if (!device) return { ok: false, reason: 'unknown_module' };
-  if (device.storeId !== storeId) return { ok: false, reason: 'store_mismatch' };
+  // A module in transit is expected to be heard at another store (its destination, or a wrong one).
+  if (device.storeId !== storeId && !device.transferId) return { ok: false, reason: 'store_mismatch' };
   if (!verifyModuleSignature(payload, device.publicKey)) return { ok: false, reason: 'bad_signature' };
   if (deviceTs < now - MAX_MESSAGE_AGE_MS) return { ok: false, reason: 'stale' };
   if (deviceTs > now + MAX_CLOCK_SKEW_MS) return { ok: false, reason: 'future' };

@@ -73,11 +73,12 @@ export function json(status: number, data: unknown): APIGatewayProxyResultV2 {
 export type Route = (event: ApiEvent, p: Principal) => Promise<APIGatewayProxyResultV2>;
 
 /** Dispatches on API Gateway's routeKey ("POST /stores/{storeId}/modules") and maps errors to status codes. */
-export function router(routes: Record<string, Route>) {
+export function router(routes: Record<string, Route>, opts: { publicRoutes?: string[] } = {}) {
   return async (event: ApiEvent): Promise<APIGatewayProxyResultV2> => {
     try {
       const route = routes[event.routeKey];
       if (!route) return json(404, { error: 'no such route' });
+      if (opts.publicRoutes?.includes(event.routeKey)) return await route(event, { sub: 'anonymous', roles: [], stores: [] });
       return await route(event, principal(event));
     } catch (err) {
       const status = (err as { status?: number }).status;
