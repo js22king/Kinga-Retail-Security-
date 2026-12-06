@@ -14,7 +14,8 @@ export type AlertEventType =
   | 'left_zone'
   | 'heartbeat_lost'
   | 'perimeter_breach'
-  | 'geofence_exit';
+  | 'geofence_exit'
+  | 'gateway_offline';
 
 export const MODULE_ALERT_TYPES: ReadonlySet<AlertEventType> = new Set([
   'tamper_cable_cut',

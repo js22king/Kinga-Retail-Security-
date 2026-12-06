@@ -144,6 +144,8 @@ export interface GatewayRecord {
   gatewayId: string;
   storeId: string;
   lastSeenAt?: number;
+  /** Set by the MQTT Last Will when the gateway drops off without disconnecting cleanly. */
+  offlineAt?: number;
   /** Wi-Fi RSSI in dBm reported by the gateway. */
   wifiRssi?: number;
   /** Which backhaul it is using: store Wi-Fi or cellular backup. */
@@ -208,8 +210,14 @@ export type SignalQuality = 'excellent' | 'good' | 'fair' | 'poor' | 'offline';
 
 export const GATEWAY_OFFLINE_MS = 5 * 60 * 1000;
 
+/** Offline when its Last Will fired after the last status, or it has been silent too long. */
+export function isGatewayOffline(g: Pick<GatewayRecord, 'lastSeenAt' | 'offlineAt'>, now: number): boolean {
+  if (!g.lastSeenAt || now - g.lastSeenAt > GATEWAY_OFFLINE_MS) return true;
+  return g.offlineAt !== undefined && g.offlineAt >= g.lastSeenAt;
+}
+
 export function signalQuality(g: GatewayRecord, now: number): SignalQuality {
-  if (!g.lastSeenAt || now - g.lastSeenAt > GATEWAY_OFFLINE_MS) return 'offline';
+  if (isGatewayOffline(g, now)) return 'offline';
   const rssi = g.uplink === 'cellular' ? g.cellularRssi : g.wifiRssi;
   if (rssi === undefined) return 'fair';
   if (rssi >= -55) return 'excellent';
