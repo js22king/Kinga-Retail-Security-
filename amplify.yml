@@ -1,0 +1,21 @@
+version: 1
+# Builds the web dashboard in /web. VITE_API_URL (set in Amplify environment
+# variables) points it at the backend; without it the app shows demo data.
+# Vite 8 needs Node 20.19+ or 22.12+, so pin Node 22 where nvm is available.
+frontend:
+  phases:
+    preBuild:
+      commands:
+        - 'if command -v nvm >/dev/null 2>&1 || [ -s "$NVM_DIR/nvm.sh" ]; then . "$NVM_DIR/nvm.sh"; nvm install 22 && nvm use 22; fi'
+        - node -v && npm -v
+        - npm ci --prefix web
+    build:
+      commands:
+        - 'if [ -s "$NVM_DIR/nvm.sh" ]; then . "$NVM_DIR/nvm.sh"; nvm use 22; fi; npm run build --prefix web'
+  artifacts:
+    baseDirectory: web/dist
+    files:
+      - '**/*'
+  cache:
+    paths:
+      - web/node_modules/**/*

@@ -1,0 +1,104 @@
+// Real-time alerts. With VITE_REALTIME_URL set (the backend's RealtimeUrl stack
+// output) the app keeps a WebSocket open: incident events trigger an immediate
+// refetch of the store's incidents, and battery/transfer events surface as
+// notices. Polling continues as a safety net (every 30 s while the socket is
+// up, every 4 s without it, 15 s in a background tab).
+import { api, usingMock } from './client';
+import type { Incident } from './types';
+import { idToken } from '../auth';
+
+const REALTIME_URL = import.meta.env.VITE_REALTIME_URL as string | undefined;
+const ACTIVE = new Set(['open', 'identifying', 'tracking']);
+const RANK = { low: 0, medium: 1, high: 2, critical: 3 } as const;
+
+export interface AlertEvent { incident: Incident; reason: 'new' | 'escalated' }
+/** A pushed event that isn't an incident (Battery Low, Transfer Overdue, ...). */
+export interface Notice { type: string; text: string; storeId?: string; at: string }
+export type LiveStatus = 'live' | 'polling' | 'reconnecting';
+
+interface PushMessage { type: string; source: string; at: string; detail?: Record<string, unknown> }
+
+function noticeText(m: PushMessage): string {
+  const d = m.detail ?? {};
+  if (m.type === 'Battery Low') return `Battery low on ${d.moduleId ?? 'a module'}${d.batteryPct !== undefined ? ` (${d.batteryPct}%)` : ''}`;
+  if (m.type === 'Transfer Overdue') return `Transfer ${d.transferId ?? ''} is overdue`.replace('  ', ' ');
+  if (m.type === 'Transfer Module Misrouted') return `Module ${d.moduleId ?? ''} on transfer ${d.transferId ?? ''} was seen at the wrong store`;
+  return m.type;
+}
+
+/** Opens the push socket; reconnects with a fresh token and backoff. Returns a closer. */
+function connectPush(onMessage: (m: PushMessage) => void, onStatus: (s: LiveStatus) => void): () => void {
+  if (!REALTIME_URL || usingMock) { onStatus('polling'); return () => {}; }
+  let ws: WebSocket | null = null;
+  let closed = false;
+  let attempt = 0;
+  let ping: ReturnType<typeof setInterval> | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+
+  async function open() {
+    const token = await idToken();
+    if (closed) return;
+    if (!token) { onStatus('polling'); return; }
+    const sep = REALTIME_URL!.includes('?') ? '&' : '?';
+    ws = new WebSocket(`${REALTIME_URL}${sep}token=${encodeURIComponent(token)}`);
+    ws.onopen = () => {
+      attempt = 0; onStatus('live');
+      ping = setInterval(() => ws?.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ action: 'ping' })), 5 * 60_000);
+    };
+    ws.onmessage = (ev) => {
+      try { const m = JSON.parse(ev.data) as PushMessage; if (m.type !== 'pong') onMessage(m); } catch { /* ignore non-JSON */ }
+    };
+    ws.onclose = () => {
+      clearInterval(ping);
+      if (closed) return;
+      onStatus('reconnecting');
+      const wait = Math.min(30_000, 1000 * 2 ** attempt++); // closes after 2 h or token expiry: reconnect with a fresh token
+      retry = setTimeout(open, wait);
+    };
+  }
+  open();
+  return () => { closed = true; clearInterval(ping); clearTimeout(retry); ws?.close(); };
+}
+
+export function subscribeIncidents(
+  storeIds: string[],
+  onAlert: (e: AlertEvent) => void,
+  onList?: (l: Incident[]) => void,
+  onNotice?: (n: Notice) => void,
+  onStatus?: (s: LiveStatus) => void,
+): () => void {
+  const seen = new Map<string, Incident['severity']>();
+  let primed = false;
+  let stopped = false;
+  let live = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  async function tick() {
+    clearTimeout(timer);
+    try {
+      const list = await api.incidents(storeIds);
+      onList?.(list);
+      for (const i of list) {
+        if (!ACTIVE.has(i.state)) continue;
+        const prev = seen.get(i.id);
+        if (primed && prev === undefined) onAlert({ incident: i, reason: 'new' });
+        else if (primed && prev && RANK[i.severity] > RANK[prev]) onAlert({ incident: i, reason: 'escalated' });
+        seen.set(i.id, i.severity);
+      }
+      primed = true;
+    } catch { /* keep going; pages show their own errors */ }
+    if (!stopped) timer = setTimeout(tick, document.hidden ? 15000 : live ? 30000 : 4000);
+  }
+
+  const stopPush = connectPush((m) => {
+    const sid = m.detail?.storeId as string | undefined;
+    if (sid && !storeIds.includes(sid)) return;
+    if (m.source === 'kinga.incidents') tick();
+    else onNotice?.({ type: m.type, text: noticeText(m), storeId: sid, at: m.at });
+  }, (s) => { live = s === 'live'; onStatus?.(s); });
+
+  const wake = () => { if (!document.hidden) tick(); };
+  document.addEventListener('visibilitychange', wake);
+  tick();
+  return () => { stopped = true; clearTimeout(timer); stopPush(); document.removeEventListener('visibilitychange', wake); };
+}
