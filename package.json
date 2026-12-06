@@ -8,7 +8,9 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsc --noEmit",
+    "postinstall": "node scripts/web.mjs install",
+    "build": "tsc --noEmit && node scripts/web.mjs build",
+    "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
     "synth": "cdk synth --quiet",

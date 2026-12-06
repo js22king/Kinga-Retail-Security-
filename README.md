@@ -29,7 +29,8 @@ docs/                 Architecture, roles, API
 ```sh
 npm install
 npm test          # unit and handler tests
-npm run build     # type check
+npm run typecheck # type check
+npm run build     # type check, then build ./web into ./dist (what Amplify Hosting runs)
 npm run synth     # synthesize CloudFormation (needs no AWS credentials)
 ```
 
