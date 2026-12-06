@@ -27,9 +27,9 @@ function Notifications() {
         <Toggle label="Push notifications" hint="Staff app and console" value={data.push} onChange={(v) => set({ push: v })} />
         <Toggle label="SMS" hint="Used for escalations when an alert is not acknowledged" value={data.sms} onChange={(v) => set({ sms: v })} />
         <Toggle label="Email" value={data.email} onChange={(v) => set({ email: v })} />
-        <Toggle label="Battery alerts" hint="At 20% (plan a swap) and 10% (replace now)" value={data.batteryAlerts} onChange={(v) => set({ batteryAlerts: v })} />
+        <Toggle label="Battery alerts" hint="At 20% (plan a swap) and 10% (replace now), on the channels above" value={data.batteryAlerts} onChange={(v) => set({ batteryAlerts: v })} />
         <Toggle label="Daily digest" value={data.dailyDigest} onChange={(v) => set({ dailyDigest: v })} />
-        <Toggle label="Quiet hours" hint="Critical incidents still come through" value={data.quietHours} onChange={(v) => set({ quietHours: v })} />
+        <Toggle label="Quiet hours" hint="10 PM to 6 AM local time. Critical incidents still come through" value={data.quietHours} onChange={(v) => set({ quietHours: v })} />
         <label className="field" style={{ marginTop: 10 }}>Notify me from severity
           <select value={data.minSeverity} onChange={(e) => set({ minSeverity: e.target.value as Severity })}>
             {(['low', 'medium', 'high', 'critical'] as Severity[]).map((s) => <option key={s} value={s}>{SEVERITY[s].label} and above</option>)}

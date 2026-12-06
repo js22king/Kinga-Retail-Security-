@@ -61,6 +61,12 @@ export default function IncidentDetail() {
 
       <div className="grid">
         <Card className="span-4" title="Decision" sub={inc.decisionDeadline ? `Auto-purges ${new Date(inc.decisionDeadline).toLocaleString()} if undecided` : 'Data stays temporary until someone commits it'}>
+          {!inc.acknowledged && ['open', 'identifying', 'tracking'].includes(inc.state) && (
+            <button className="btn btn-gold" style={{ width: '100%', marginBottom: 10 }} disabled={busy} onClick={async () => {
+              setBusy(true); setActionErr(null);
+              try { const r = await api.acknowledge(id); if (r) setData(r); } catch (e) { setActionErr((e as Error).message); } finally { setBusy(false); }
+            }}>Acknowledge</button>
+          )}
           {allowed.length === 0 ? <div className="muted">No actions available for your role in this state.</div> : (
             <div className="stack" style={{ gap: 10 }}>
               {others.map((a) => (

@@ -161,6 +161,12 @@ const withAllowed = (i: Incident) => ({ ...i, allowedActions: allowed(i) });
 export const mock = {
   incidents: () => delay(incidents.map(withAllowed)),
   incident: (id: string) => { const i = incidents.find((x) => x.id === id); return delay(i ? withAllowed(i) : null); },
+  acknowledge(id: string) {
+    const inc = incidents.find((i) => i.id === id);
+    if (!inc) return Promise.reject(new Error('Not found'));
+    inc.acknowledged = true;
+    return delay(withAllowed(inc));
+  },
   incidentAction(id: string, action: IncidentAction, _body?: { reason?: string; itemsTaken?: ItemTaken[] }) {
     const inc = incidents.find((i) => i.id === id);
     if (!inc) return Promise.reject(new Error('Not found'));

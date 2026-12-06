@@ -28,8 +28,9 @@ Incidents (`/#/incidents`) are reached from dashboard triage. The Stolen confirm
 `src/api/client.ts` maps the backend routes in `docs/api.md` (backend PRs 1 and 2) onto the view models in `src/api/types.ts`. Notes:
 
 - Store map uses `GET /stores/{id}/map` and `/locate`; plans in metres are scaled for drawing. Zones and exits are drawn only when the backend sends them.
-- Evidence locker lists committed cases from `analytics/handoffs`, exports from `/incidents/{id}/cad`, and loads `/custody` on demand.
+- Evidence locker lists cases from `/orgs/{orgId}/evidence`, exports from `/incidents/{id}/cad`, and loads `/custody` on demand.
+- Incidents use `acknowledged` from the summary and `POST /incidents/{id}/acknowledge`; Premium incidents draw `track` on the live map.
 - System health is derived from `analytics/overview`; the 7-day buffer tile shows the configured `videoBufferDays` until the edge box reports live status.
-- Notification preferences are stored on the device until the backend has a route for them.
+- Notification preferences use `/me/preferences`; the minimum-severity filter stays on the device because the backend has no field for it.
 
 Deployment: `amplify.yml` at the repo root builds this folder and publishes `web/dist`. Routing uses hash URLs, so no rewrite rules are needed.

@@ -76,7 +76,7 @@ function toIncident(b: any): Incident {
     trigger: b.trigger?.eventType ?? 'tamper',
     severity: severityOf(b),
     state: STATE[b.state] ?? 'open',
-    acknowledged: !b.waitingForDecision || b.state !== 'OPEN',
+    acknowledged: b.acknowledged ?? (!b.waitingForDecision || b.state !== 'OPEN'),
     openedAt: iso(b.openedAt)!,
     decisionDeadline: iso(b.decisionDeadline),
     likelyDeadBattery: b.likelyDeadBattery,
@@ -135,6 +135,12 @@ export const api = {
   incidents: (storeIds: string[]): Promise<Incident[]> =>
     usingMock ? mock.incidents() : acrossStores(storeIds, (s) => `/stores/${enc(s)}/incidents`, (b) => b.incidents.map(toIncident)),
   incident: async (id: string): Promise<Incident | null> => (usingMock ? mock.incident(id) : toIncident(await get(`/incidents/${enc(id)}`))),
+  /** Monitor acknowledgement (POST /incidents/{id}/acknowledge). */
+  acknowledge: async (id: string): Promise<Incident | null> => {
+    if (usingMock) return mock.acknowledge(id);
+    await post(`/incidents/${enc(id)}/acknowledge`);
+    return api.incident(id);
+  },
   incidentAction: async (id: string, action: IncidentAction, body?: { reason?: string; itemsTaken?: ItemTaken[]; note?: string }): Promise<Incident | null> => {
     if (usingMock) return mock.incidentAction(id, action, body);
     await post(`/incidents/${enc(id)}/actions`, { action, ...body });
@@ -303,14 +309,15 @@ export const api = {
     const b = await get<any>(`/stores/${enc(storeId)}/locate?q=${enc(q)}`);
     return b.results.flatMap((r: any) => r.modules.map((m: any) => ({ moduleId: m.moduleId, description: r.description, sku: r.sku })));
   },
-  /** Evidence locker: committed cases (from the handoffs analytics) with CAD status. */
+  /** Evidence locker: committed cases (GET /orgs/{orgId}/evidence). */
   evidence: async (): Promise<EvidenceCase[]> => {
     if (usingMock) return mock.evidence();
-    const b = await get<any>(`/orgs/${enc(orgId)}/analytics/handoffs`);
-    return b.handoffs.map((h: any) => ({
-      incidentId: h.incidentId, storeName: store(h.storeId), committedAt: iso(h.committedAt) ?? '', items: itemsText(h.itemsTaken),
-      value: (h.itemsTaken ?? []).reduce((s: number, i: ItemTaken) => s + (i.unitPrice ?? 0) * i.quantity, 0),
-      moduleId: h.itemsTaken?.[0]?.moduleId, cadStatus: CAD[h.cadStatus] ?? 'pending_integration',
+    const b = await get<any>(`/orgs/${enc(orgId)}/evidence`);
+    return (b.cases ?? []).map((c: any) => ({
+      incidentId: c.incidentId, storeName: c.storeName ?? store(c.storeId), committedAt: iso(c.committedAt) ?? iso(c.openedAt) ?? '',
+      items: itemsText(c.items), value: (c.items ?? []).reduce((s: number, i: ItemTaken) => s + (i.unitPrice ?? 0) * i.quantity, 0),
+      moduleId: c.moduleIds?.join(', '), clips: c.evidenceClips, stills: c.evidenceFiles !== undefined && c.evidenceClips !== undefined ? Math.max(0, c.evidenceFiles - c.evidenceClips) : undefined,
+      manifestSha256: c.manifestDigest, retentionUntil: iso(c.retainUntil), cadStatus: CAD[c.cadStatus] ?? 'pending_integration',
     }));
   },
   custody: async (incidentId: string): Promise<Custody> => {
@@ -335,11 +342,27 @@ export const api = {
     const firstStore = storeIds[0] ? await get<any>(`/stores/${enc(storeIds[0])}`).catch(() => null) : null;
     return { score: Math.round(modPct * 0.6 + gwPct * 0.4), modulesOnlinePct: modPct, gatewaysOnlinePct: gwPct, buffer: { days: firstStore?.settings?.videoBufferDays ?? 7, storesTotal: storeIds.length } };
   },
-  /** Kept on this device until the backend has a preferences route. */
-  prefs: async (): Promise<NotificationPrefs> => (usingMock ? mock.prefs() : JSON.parse(localStorage.getItem('kinga-prefs') ?? 'null') ?? mock.prefs()),
+  /** GET/PUT /me/preferences; minimum severity stays on this device (no backend field). */
+  prefs: async (): Promise<NotificationPrefs> => {
+    if (usingMock) return mock.prefs();
+    const b = await get<any>('/me/preferences');
+    const ch: string[] = b.incidentAlerts ?? [];
+    return {
+      push: ch.includes('push'), sms: ch.includes('sms'), email: ch.includes('email'),
+      batteryAlerts: (b.batteryAlerts ?? []).length > 0, dailyDigest: !!b.dailyDigest, quietHours: !!b.quietHours,
+      minSeverity: (localStorage.getItem('kinga-min-severity') as Severity) || 'low',
+    };
+  },
   savePrefs: async (p: NotificationPrefs): Promise<NotificationPrefs> => {
     if (usingMock) return mock.savePrefs(p);
-    localStorage.setItem('kinga-prefs', JSON.stringify(p));
+    localStorage.setItem('kinga-min-severity', p.minSeverity);
+    const channels = (['push', 'sms', 'email'] as const).filter((c) => p[c]);
+    await http('PUT', '/me/preferences', {
+      incidentAlerts: channels,
+      batteryAlerts: p.batteryAlerts ? (channels.length ? channels : ['push']) : [],
+      dailyDigest: p.dailyDigest,
+      quietHours: p.quietHours ? { start: '22:00', end: '06:00', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone } : null,
+    });
     return p;
   },
 };
