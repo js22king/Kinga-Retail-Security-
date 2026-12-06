@@ -1,0 +1,49 @@
+import { generateKeyPairSync, sign } from 'node:crypto';
+import { signedBytes } from '../src/domain/signature.js';
+
+export function moduleKeys() {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const publicKeyB64 = publicKey.export({ format: 'der', type: 'spki' }).toString('base64');
+  const signPayload = <T extends Record<string, unknown>>(payload: T): T & { signature: string } => {
+    const signature = sign(null, signedBytes(payload), privateKey).toString('base64');
+    return { ...payload, signature };
+  };
+  return { publicKeyB64, signPayload };
+}
+
+export const TABLE_ENV = {
+  ORGANIZATIONS_TABLE: 'orgs',
+  STORES_TABLE: 'stores',
+  GATEWAYS_TABLE: 'gateways',
+  DEVICES_TABLE: 'devices',
+  INVENTORY_TABLE: 'inventory',
+  ASSIGNMENTS_TABLE: 'assignments',
+  INVENTORY_UPLOADS_TABLE: 'uploads',
+  INCIDENTS_TABLE: 'incidents',
+  INCIDENT_EVENTS_TABLE: 'incident-events',
+  BREADCRUMBS_TABLE: 'breadcrumbs',
+  LOCKS_TABLE: 'locks',
+  CUSTODY_TABLE: 'custody',
+  TOMBSTONES_TABLE: 'tombstones',
+  BATTERY_HISTORY_TABLE: 'battery',
+  INCIDENT_STATE_MACHINE_ARN: 'arn:aws:states:us-east-1:123456789012:stateMachine:incident',
+  STAGING_BUCKET: 'staging',
+  VAULT_BUCKET: 'vault',
+  INVENTORY_BUCKET: 'inventory-files',
+  EVIDENCE_SIGNING_KEY_ID: 'arn:aws:kms:us-east-1:123456789012:key/evidence',
+  USER_POOL_ID: 'us-east-1_pool',
+  AWS_REGION: 'us-east-1',
+};
+
+export function apiEvent(routeKey: string, opts: { path?: Record<string, string>; body?: unknown; query?: Record<string, string>; claims?: Record<string, string> }) {
+  return {
+    routeKey,
+    pathParameters: opts.path,
+    queryStringParameters: opts.query,
+    body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+    isBase64Encoded: false,
+    requestContext: { authorizer: { jwt: { claims: { sub: 'user-1', ...opts.claims }, scopes: [] } } },
+  } as never;
+}
+
+export const conditionalFailure = () => Object.assign(new Error('conditional'), { name: 'ConditionalCheckFailedException' });

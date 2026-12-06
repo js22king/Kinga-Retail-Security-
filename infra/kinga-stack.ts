@@ -1,0 +1,391 @@
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import { CfnOutput, Duration, RemovalPolicy, Stack, type StackProps } from 'aws-cdk-lib';
+import * as cognito from 'aws-cdk-lib/aws-cognito';
+import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
+import * as cwActions from 'aws-cdk-lib/aws-cloudwatch-actions';
+import * as events from 'aws-cdk-lib/aws-events';
+import * as targets from 'aws-cdk-lib/aws-events-targets';
+import * as apigw from 'aws-cdk-lib/aws-apigatewayv2';
+import { HttpJwtAuthorizer } from 'aws-cdk-lib/aws-apigatewayv2-authorizers';
+import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
+import * as firehose from 'aws-cdk-lib/aws-kinesisfirehose';
+import * as iam from 'aws-cdk-lib/aws-iam';
+import * as iot from 'aws-cdk-lib/aws-iot';
+import * as lambda from 'aws-cdk-lib/aws-lambda';
+import { NodejsFunction, OutputFormat } from 'aws-cdk-lib/aws-lambda-nodejs';
+import * as location from 'aws-cdk-lib/aws-location';
+import * as logs from 'aws-cdk-lib/aws-logs';
+import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as s3n from 'aws-cdk-lib/aws-s3-notifications';
+import * as sfn from 'aws-cdk-lib/aws-stepfunctions';
+import * as tasks from 'aws-cdk-lib/aws-stepfunctions-tasks';
+import * as sns from 'aws-cdk-lib/aws-sns';
+import * as sqs from 'aws-cdk-lib/aws-sqs';
+import { AwsCustomResource, AwsCustomResourcePolicy, PhysicalResourceId } from 'aws-cdk-lib/custom-resources';
+import { Construct } from 'constructs';
+import { Data } from './data.js';
+import { ROLES } from '../src/domain/rbac.js';
+import { RECOVERY_WINDOW_SECONDS } from '../src/handlers/incident-steps.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const handlerPath = (name: string) => path.join(here, '..', 'src', 'handlers', `${name}.ts`);
+
+export interface KingaStackProps extends StackProps {
+  stage: string;
+}
+
+export class KingaStack extends Stack {
+  constructor(scope: Construct, id: string, props: KingaStackProps) {
+    super(scope, id, props);
+    const prod = props.stage === 'prod';
+    const data = new Data(this, 'Data', { prod });
+
+    // ---------- Shared plumbing ----------
+    const bus = new events.EventBus(this, 'Bus', { eventBusName: `kinga-${props.stage}` });
+    const onCall = new sns.Topic(this, 'OnCall', { displayName: 'Kinga on-call' });
+    const ruleDlq = new sqs.Queue(this, 'IotRuleDlq', { retentionPeriod: Duration.days(14), enforceSSL: true });
+
+    const tracker = new location.CfnTracker(this, 'Tracker', {
+      trackerName: `kinga-${props.stage}`,
+      positionFiltering: 'AccuracyBased',
+      eventBridgeEnabled: true,
+    });
+    const geofences = new location.CfnGeofenceCollection(this, 'Geofences', { collectionName: `kinga-${props.stage}` });
+    new location.CfnTrackerConsumer(this, 'TrackerGeofences', { trackerName: tracker.trackerName, consumerArn: geofences.attrArn }).node.addDependency(tracker);
+
+    const iotEndpoint = new AwsCustomResource(this, 'IotDataEndpoint', {
+      onUpdate: {
+        service: 'Iot',
+        action: 'describeEndpoint',
+        parameters: { endpointType: 'iot:Data-ATS' },
+        physicalResourceId: PhysicalResourceId.of('iot-data-ats'),
+      },
+      policy: AwsCustomResourcePolicy.fromSdkCalls({ resources: AwsCustomResourcePolicy.ANY_RESOURCE }),
+      installLatestAwsSdk: false,
+    }).getResponseField('endpointAddress');
+
+    const commonEnv = {
+      ...data.tableEnv(),
+      STAGE: props.stage,
+      EVENT_BUS_NAME: bus.eventBusName,
+      STAGING_BUCKET: data.stagingBucket.bucketName,
+      VAULT_BUCKET: data.vaultBucket.bucketName,
+      INVENTORY_BUCKET: data.inventoryBucket.bucketName,
+      EVIDENCE_SIGNING_KEY_ID: data.evidenceSigningKey.keyArn,
+      OBJECT_LOCK_MODE: prod ? 'COMPLIANCE' : 'GOVERNANCE',
+      IOT_DATA_ENDPOINT: iotEndpoint,
+      TRACKER_NAME: tracker.trackerName,
+      NODE_OPTIONS: '--enable-source-maps',
+    };
+
+    const fn = (name: string, opts: { timeout?: Duration; memorySize?: number; env?: Record<string, string> } = {}) =>
+      new NodejsFunction(this, name, {
+        entry: handlerPath(name),
+        handler: 'handler',
+        runtime: lambda.Runtime.NODEJS_22_X,
+        architecture: lambda.Architecture.ARM_64,
+        memorySize: opts.memorySize ?? 512,
+        timeout: opts.timeout ?? Duration.seconds(15),
+        environment: { ...commonEnv, ...opts.env },
+        tracing: lambda.Tracing.ACTIVE,
+        logGroup: new logs.LogGroup(this, `${name}Logs`, { retention: logs.RetentionDays.THREE_MONTHS, removalPolicy: RemovalPolicy.DESTROY }),
+        bundling: {
+          format: OutputFormat.ESM,
+          target: 'node22',
+          minify: true,
+          sourceMap: true,
+          // ESM bundles need require() for a few CommonJS dependencies.
+          banner: "import { createRequire } from 'module'; const require = createRequire(import.meta.url);",
+        },
+      });
+
+    // ---------- Ingestion ----------
+    const ingestAlert = fn('ingest-alert');
+    const ingestHeartbeat = fn('ingest-heartbeat');
+    const ingestLocation = fn('ingest-location');
+    const ingestGateway = fn('ingest-gateway-status');
+    const watchdog = fn('heartbeat-watchdog', { timeout: Duration.seconds(55) });
+    const batteryEstimate = fn('battery-estimate', { timeout: Duration.minutes(15), memorySize: 1024 });
+
+    // ---------- Incident lifecycle ----------
+    const steps = fn('incident-steps');
+    const purge = fn('purge-incident', { timeout: Duration.minutes(5) });
+    const commit = fn('commit-evidence', { timeout: Duration.minutes(15), memorySize: 1024 });
+
+    // ---------- APIs ----------
+    const incidentsApi = fn('incidents-api');
+    const modulesApi = fn('modules-api');
+    const inventoryApi = fn('inventory-api', { timeout: Duration.seconds(29), memorySize: 1024 });
+    const inventoryImport = fn('inventory-import', { timeout: Duration.minutes(5), memorySize: 2048 });
+    const adminApi = fn('admin-api');
+    const analyticsApi = fn('analytics-api', { timeout: Duration.seconds(29), memorySize: 1024 });
+
+    // ---------- Permissions (least privilege per function) ----------
+    const t = data;
+    const openers = [ingestAlert, ingestLocation, watchdog];
+    for (const f of openers) {
+      for (const tbl of [t.devices, t.incidents, t.incidentEvents, t.locks, t.stores, t.assignments, t.inventory]) tbl.grantReadWriteData(f);
+    }
+    t.devices.grantReadWriteData(ingestHeartbeat);
+    t.batteryHistory.grantWriteData(ingestHeartbeat);
+    t.locks.grantReadWriteData(ingestHeartbeat);
+    t.breadcrumbs.grantWriteData(ingestLocation);
+    t.gateways.grantReadWriteData(ingestGateway);
+    t.devices.grantReadWriteData(batteryEstimate);
+    t.batteryHistory.grantReadData(batteryEstimate);
+    t.stores.grantReadData(batteryEstimate);
+    for (const f of [ingestHeartbeat, steps, commit]) bus.grantPutEventsTo(f);
+
+    for (const f of [steps, purge, commit]) {
+      t.incidents.grantReadWriteData(f);
+      t.devices.grantReadWriteData(f);
+      t.custody.grantReadWriteData(f);
+    }
+    for (const f of [purge, commit]) {
+      t.incidentEvents.grantReadWriteData(f);
+      t.breadcrumbs.grantReadWriteData(f);
+      data.stagingBucket.grantReadWrite(f);
+      data.stagingBucket.grantDelete(f);
+      f.addToRolePolicy(new iam.PolicyStatement({ actions: ['s3:ListBucketVersions', 's3:DeleteObjectVersion'], resources: [data.stagingBucket.bucketArn, data.stagingBucket.arnForObjects('*')] }));
+    }
+    t.tombstones.grantWriteData(purge);
+    // Vault: write only. No app role may delete evidence.
+    data.vaultBucket.grantPut(commit);
+    commit.addToRolePolicy(new iam.PolicyStatement({ actions: ['s3:PutObjectRetention'], resources: [data.vaultBucket.arnForObjects('*')] }));
+    data.evidenceSigningKey.grant(commit, 'kms:Sign', 'kms:GetPublicKey');
+    steps.addToRolePolicy(new iam.PolicyStatement({ actions: ['kms:CreateKey', 'kms:TagResource'], resources: ['*'], conditions: { 'ForAllValues:StringEquals': { 'aws:TagKeys': ['kinga:incidentId', 'kinga:storeId'] } } }));
+    purge.addToRolePolicy(new iam.PolicyStatement({ actions: ['kms:ScheduleKeyDeletion'], resources: ['*'], conditions: { StringLike: { 'aws:ResourceTag/kinga:incidentId': '*' } } }));
+
+    const iotPublish = new iam.PolicyStatement({ actions: ['iot:Publish'], resources: [`arn:${this.partition}:iot:${this.region}:${this.account}:topic/stores/*/modules/*/command`] });
+    for (const f of [ingestLocation, purge, steps]) f.addToRolePolicy(iotPublish);
+    ingestLocation.addToRolePolicy(new iam.PolicyStatement({ actions: ['geo:BatchUpdateDevicePosition'], resources: [tracker.attrArn] }));
+
+    t.incidents.grantReadWriteData(incidentsApi);
+    t.custody.grantWriteData(incidentsApi);
+    for (const f of [incidentsApi, modulesApi, inventoryApi, adminApi, analyticsApi]) t.stores.grantReadData(f);
+    for (const tbl of [t.devices, t.assignments, t.inventory]) tbl.grantReadWriteData(modulesApi);
+    for (const tbl of [t.inventory, t.inventoryUploads]) {
+      tbl.grantReadWriteData(inventoryApi);
+      tbl.grantReadWriteData(inventoryImport);
+    }
+    data.inventoryBucket.grantReadWrite(inventoryApi);
+    data.inventoryBucket.grantReadWrite(inventoryImport);
+    data.inventoryBucket.addEventNotification(
+      s3.EventType.OBJECT_CREATED,
+      new s3n.LambdaDestination(inventoryImport),
+      { prefix: 'uploads/' },
+    );
+    t.organizations.grantReadWriteData(adminApi);
+    t.stores.grantReadWriteData(adminApi);
+    for (const tbl of [t.incidents, t.tombstones, t.devices, t.gateways]) tbl.grantReadData(analyticsApi);
+
+    // ---------- Incident state machine ----------
+    const stateMachine = this.incidentStateMachine(steps, purge, commit);
+    stateMachine.grantStartExecution(ingestAlert);
+    stateMachine.grantStartExecution(ingestLocation);
+    stateMachine.grantStartExecution(watchdog);
+    stateMachine.grantTaskResponse(incidentsApi);
+    for (const f of [ingestAlert, ingestLocation, watchdog]) f.addEnvironment('INCIDENT_STATE_MACHINE_ARN', stateMachine.stateMachineArn);
+
+    // ---------- IoT Core rules ----------
+    const deliveryRole = new iam.Role(this, 'FirehoseRole', { assumedBy: new iam.ServicePrincipal('firehose.amazonaws.com') });
+    data.deviceLogBucket.grantWrite(deliveryRole);
+    const deviceLog = new firehose.CfnDeliveryStream(this, 'DeviceLogStream', {
+      deliveryStreamType: 'DirectPut',
+      extendedS3DestinationConfiguration: {
+        bucketArn: data.deviceLogBucket.bucketArn,
+        roleArn: deliveryRole.roleArn,
+        prefix: 'raw/!{timestamp:yyyy/MM/dd}/',
+        errorOutputPrefix: 'errors/!{firehose:error-output-type}/!{timestamp:yyyy/MM/dd}/',
+        bufferingHints: { intervalInSeconds: 60, sizeInMBs: 5 },
+        compressionFormat: 'GZIP',
+      },
+    });
+    deviceLog.node.addDependency(deliveryRole);
+
+    const ruleRole = new iam.Role(this, 'IotRuleRole', { assumedBy: new iam.ServicePrincipal('iot.amazonaws.com') });
+    ruleDlq.grantSendMessages(ruleRole);
+    ruleRole.addToPolicy(new iam.PolicyStatement({ actions: ['firehose:PutRecord', 'firehose:PutRecordBatch'], resources: [deviceLog.attrArn] }));
+
+    const rule = (name: string, sql: string, target: lambda.IFunction, archive: boolean) => {
+      const r = new iot.CfnTopicRule(this, name, {
+        topicRulePayload: {
+          sql,
+          awsIotSqlVersion: '2016-03-23',
+          ruleDisabled: false,
+          actions: [
+            { lambda: { functionArn: target.functionArn } },
+            ...(archive ? [{ firehose: { deliveryStreamName: deviceLog.ref, roleArn: ruleRole.roleArn, separator: '\n' } }] : []),
+          ],
+          errorAction: { sqs: { queueUrl: ruleDlq.queueUrl, roleArn: ruleRole.roleArn, useBase64: false } },
+        },
+      });
+      target.addPermission(`${name}Invoke`, { principal: new iam.ServicePrincipal('iot.amazonaws.com'), sourceArn: r.attrArn });
+      return r;
+    };
+    rule('AlertRule', "SELECT *, topic() AS topic FROM 'stores/+/+/+/alert'", ingestAlert, true);
+    rule('HeartbeatRule', "SELECT *, topic() AS topic FROM 'stores/+/modules/+/heartbeat'", ingestHeartbeat, true);
+    rule('LocationRule', "SELECT *, topic() AS topic FROM 'stores/+/modules/+/location'", ingestLocation, true);
+    rule('GatewayStatusRule', "SELECT *, topic() AS topic FROM 'stores/+/gateways/+/status'", ingestGateway, false);
+
+    // Geofence exits from Amazon Location Service (default bus) feed the same ingest Lambda.
+    new events.Rule(this, 'GeofenceExit', {
+      eventPattern: { source: ['aws.geo'], detailType: ['Location Geofence Event'], detail: { EventType: ['EXIT'] } },
+      targets: [new targets.LambdaFunction(ingestAlert, { retryAttempts: 4 })],
+    });
+
+    new events.Rule(this, 'WatchdogSchedule', { schedule: events.Schedule.rate(Duration.minutes(1)), targets: [new targets.LambdaFunction(watchdog)] });
+    new events.Rule(this, 'BatteryNightly', { schedule: events.Schedule.cron({ minute: '15', hour: '7' }), targets: [new targets.LambdaFunction(batteryEstimate)] });
+
+    // ---------- Users and roles ----------
+    const userPool = new cognito.UserPool(this, 'Users', {
+      selfSignUpEnabled: false,
+      signInAliases: { email: true },
+      mfa: cognito.Mfa.REQUIRED,
+      mfaSecondFactor: { otp: true, sms: false },
+      passwordPolicy: { minLength: 12, requireSymbols: true },
+      accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
+      featurePlan: cognito.FeaturePlan.PLUS,
+      customAttributes: {
+        orgId: new cognito.StringAttribute({ mutable: true, maxLen: 64 }),
+        stores: new cognito.StringAttribute({ mutable: true, maxLen: 2048 }),
+      },
+      removalPolicy: prod ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY,
+    });
+    for (const role of ROLES) new cognito.CfnUserPoolGroup(this, `Group-${role}`, { userPoolId: userPool.userPoolId, groupName: role });
+    // Users can read but never write their own tenant or store scope.
+    const readAttrs = new cognito.ClientAttributes().withStandardAttributes({ email: true, emailVerified: true }).withCustomAttributes('orgId', 'stores');
+    const writeAttrs = new cognito.ClientAttributes().withStandardAttributes({ email: true });
+    const client = userPool.addClient('WebClient', {
+      authFlows: { userSrp: true },
+      readAttributes: readAttrs,
+      writeAttributes: writeAttrs,
+      accessTokenValidity: Duration.minutes(60),
+      idTokenValidity: Duration.minutes(60),
+      refreshTokenValidity: Duration.days(1),
+      preventUserExistenceErrors: true,
+    });
+    for (const f of [adminApi, analyticsApi]) f.addEnvironment('USER_POOL_ID', userPool.userPoolId);
+    adminApi.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['cognito-idp:AdminGetUser', 'cognito-idp:AdminCreateUser', 'cognito-idp:AdminUpdateUserAttributes', 'cognito-idp:AdminAddUserToGroup', 'cognito-idp:AdminRemoveUserFromGroup', 'cognito-idp:AdminListGroupsForUser'],
+      resources: [userPool.userPoolArn],
+    }));
+    analyticsApi.addToRolePolicy(new iam.PolicyStatement({ actions: ['cognito-idp:ListUsersInGroup'], resources: [userPool.userPoolArn] }));
+
+    // ---------- HTTP API ----------
+    // ID tokens carry cognito:groups and the custom attributes the handlers authorize on.
+    const authorizer = new HttpJwtAuthorizer('Cognito', `https://cognito-idp.${this.region}.amazonaws.com/${userPool.userPoolId}`, {
+      jwtAudience: [client.userPoolClientId],
+    });
+    const api = new apigw.HttpApi(this, 'Api', {
+      defaultAuthorizer: authorizer,
+      corsPreflight: { allowOrigins: ['*'], allowHeaders: ['authorization', 'content-type'], allowMethods: [apigw.CorsHttpMethod.ANY] },
+    });
+    const routes: [lambda.IFunction, string[]][] = [
+      [incidentsApi, ['GET /stores/{storeId}/incidents', 'GET /incidents/{incidentId}', 'POST /incidents/{incidentId}/actions']],
+      [modulesApi, ['POST /stores/{storeId}/modules', 'GET /stores/{storeId}/modules', 'POST /stores/{storeId}/modules/{moduleId}/assign', 'POST /stores/{storeId}/pallets', 'POST /stores/{storeId}/modules/{moduleId}/release']],
+      [inventoryApi, ['POST /stores/{storeId}/inventory/uploads', 'GET /stores/{storeId}/inventory/uploads/{uploadId}', 'POST /stores/{storeId}/inventory/uploads/{uploadId}/apply', 'GET /stores/{storeId}/inventory', 'GET /stores/{storeId}/inventory/barcode/{upc}']],
+      [adminApi, ['POST /orgs', 'GET /orgs/{orgId}/stores', 'POST /orgs/{orgId}/stores', 'GET /stores/{storeId}', 'PATCH /stores/{storeId}', 'POST /orgs/{orgId}/users', 'GET /orgs/{orgId}/users/{username}', 'PUT /orgs/{orgId}/users/{username}/access']],
+      [analyticsApi, ['GET /orgs/{orgId}/analytics/overview', 'GET /orgs/{orgId}/analytics/handoffs', 'GET /orgs/{orgId}/analytics/recovered', 'GET /orgs/{orgId}/analytics/mesh', 'GET /orgs/{orgId}/analytics/users']],
+    ];
+    for (const [handler, keys] of routes) {
+      const integration = new HttpLambdaIntegration(`${handler.node.id}Integration`, handler);
+      for (const key of keys) {
+        const [method, routePath] = key.split(' ') as [string, string];
+        api.addRoutes({ path: routePath, methods: [method as apigw.HttpMethod], integration });
+      }
+    }
+
+    // ---------- Alarms ----------
+    const alarm = (name: string, metric: cloudwatch.IMetric, threshold = 1) =>
+      new cloudwatch.Alarm(this, name, { metric, threshold, evaluationPeriods: 1, treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING }).addAlarmAction(new cwActions.SnsAction(onCall));
+    alarm('IotRuleDlqDepth', ruleDlq.metricApproximateNumberOfMessagesVisible({ period: Duration.minutes(1) }));
+    alarm('IngestAlertErrors', ingestAlert.metricErrors({ period: Duration.minutes(1) }));
+    alarm('PurgeFailures', purge.metricErrors({ period: Duration.minutes(5) }));
+    alarm('CommitFailures', commit.metricErrors({ period: Duration.minutes(5) }));
+    alarm('IncidentWorkflowFailures', stateMachine.metricFailed({ period: Duration.minutes(5) }));
+
+    new CfnOutput(this, 'ApiUrl', { value: api.apiEndpoint });
+    new CfnOutput(this, 'UserPoolId', { value: userPool.userPoolId });
+    new CfnOutput(this, 'UserPoolClientId', { value: client.userPoolClientId });
+    new CfnOutput(this, 'IotDataEndpointAddress', { value: iotEndpoint });
+    new CfnOutput(this, 'EventBusName', { value: bus.eventBusName });
+    new CfnOutput(this, 'OnCallTopicArn', { value: onCall.topicArn });
+  }
+
+  /**
+   *  Provision ─▶ PrepareWait ─▶ AwaitDecision ──timeout──▶ Purge(timeout)
+   *                   ▲              │
+   *                   │   confirm_subject ─▶ ApplyConfirm ─┘
+   *                   │   false_alarm / no_theft ─▶ Purge
+   *                   │   stolen ─▶ Commit ─▶ AwaitRecovery ──timeout──▶ AutoClose ─▶ Seal
+   *                                                 └ recovered / close ─▶ ApplyEnd ─▶ Seal
+   */
+  private incidentStateMachine(steps: lambda.IFunction, purge: lambda.IFunction, commit: lambda.IFunction): sfn.StateMachine {
+    const invoke = (id: string, fnc: lambda.IFunction, payload: Record<string, unknown>, resultPath: string | typeof sfn.JsonPath.DISCARD = sfn.JsonPath.DISCARD) =>
+      new tasks.LambdaInvoke(this, id, {
+        lambdaFunction: fnc,
+        payload: sfn.TaskInput.fromObject(payload),
+        payloadResponseOnly: true,
+        resultPath,
+        retryOnServiceExceptions: true,
+      }).addRetry({ errors: ['States.TaskFailed'], interval: Duration.seconds(5), backoffRate: 2, maxAttempts: 4 });
+
+    const incidentId = sfn.JsonPath.stringAt('$.incidentId');
+    const done = new sfn.Succeed(this, 'Done');
+
+    const purgeDecided = invoke('Purge', purge, { incidentId, outcome: sfn.JsonPath.stringAt('$.decision.action'), actor: sfn.JsonPath.stringAt('$.decision.actor') }).next(done);
+    const purgeTimeout = invoke('PurgeTimeout', purge, { incidentId, outcome: 'timeout', actor: 'system' }).next(new sfn.Succeed(this, 'DoneTimeout'));
+
+    const seal = invoke('Seal', commit, { op: 'seal', incidentId }).next(new sfn.Succeed(this, 'DoneSealed'));
+    const applyEnd = invoke('ApplyEnd', steps, { op: 'apply', incidentId, decision: sfn.JsonPath.objectAt('$.recovery') }).next(seal);
+    const autoClose = invoke('AutoClose', steps, { op: 'apply', incidentId, decision: { action: 'close', actor: 'system', note: 'recovery window expired' } }).next(seal);
+
+    const awaitRecovery = new tasks.LambdaInvoke(this, 'AwaitRecovery', {
+      lambdaFunction: steps,
+      integrationPattern: sfn.IntegrationPattern.WAIT_FOR_TASK_TOKEN,
+      payload: sfn.TaskInput.fromObject({ op: 'awaitDecision', incidentId, taskToken: sfn.JsonPath.taskToken, stage: 'recovery' }),
+      taskTimeout: sfn.Timeout.duration(Duration.seconds(RECOVERY_WINDOW_SECONDS)),
+      resultPath: '$.recovery',
+    });
+    awaitRecovery.addCatch(autoClose, { errors: ['States.Timeout'], resultPath: '$.error' });
+    const recoveryChoice = new sfn.Choice(this, 'RecoveryDecision')
+      .when(sfn.Condition.or(sfn.Condition.stringEquals('$.recovery.action', 'recovered'), sfn.Condition.stringEquals('$.recovery.action', 'close')), applyEnd)
+      .otherwise(awaitRecovery);
+    const commitStolen = invoke('CommitEvidence', commit, { op: 'commit', incidentId, decision: sfn.JsonPath.objectAt('$.decision') }).next(awaitRecovery);
+    awaitRecovery.next(recoveryChoice);
+
+    const prepareWait = invoke('PrepareWait', steps, { op: 'prepareWait', incidentId }, '$.wait');
+    const awaitDecision = new tasks.LambdaInvoke(this, 'AwaitDecision', {
+      lambdaFunction: steps,
+      integrationPattern: sfn.IntegrationPattern.WAIT_FOR_TASK_TOKEN,
+      payload: sfn.TaskInput.fromObject({ op: 'awaitDecision', incidentId, taskToken: sfn.JsonPath.taskToken, stage: 'decision' }),
+      taskTimeout: sfn.Timeout.at('$.wait.waitSeconds'),
+      resultPath: '$.decision',
+    });
+    awaitDecision.addCatch(purgeTimeout, { errors: ['States.Timeout'], resultPath: '$.error' });
+    const applyConfirm = invoke('ApplyConfirm', steps, { op: 'apply', incidentId, decision: sfn.JsonPath.objectAt('$.decision') }).next(prepareWait);
+
+    const decisionChoice = new sfn.Choice(this, 'Decision')
+      .when(sfn.Condition.stringEquals('$.decision.action', 'confirm_subject'), applyConfirm)
+      .when(sfn.Condition.or(sfn.Condition.stringEquals('$.decision.action', 'false_alarm'), sfn.Condition.stringEquals('$.decision.action', 'no_theft')), purgeDecided)
+      .when(sfn.Condition.stringEquals('$.decision.action', 'stolen'), commitStolen)
+      .otherwise(prepareWait);
+
+    const definition = invoke('Provision', steps, { op: 'provision', incidentId }, '$.wait')
+      .next(prepareWait)
+      .next(awaitDecision)
+      .next(decisionChoice);
+
+    return new sfn.StateMachine(this, 'IncidentWorkflow', {
+      stateMachineType: sfn.StateMachineType.STANDARD,
+      definitionBody: sfn.DefinitionBody.fromChainable(definition),
+      tracingEnabled: true,
+      logs: {
+        destination: new logs.LogGroup(this, 'IncidentWorkflowLogs', { retention: logs.RetentionDays.THREE_MONTHS, removalPolicy: RemovalPolicy.DESTROY }),
+        level: sfn.LogLevel.ERROR,
+      },
+    });
+  }
+}

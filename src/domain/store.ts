@@ -1,0 +1,100 @@
+/**
+ * Stores and per-store settings. Settings that carry legal weight (face mode, watchlist,
+ * plate reads) are set per store by the retailer's central admin, with safe defaults
+ * derived from the store's state.
+ */
+
+export type FaceMode = 'off' | 'capture' | 'match';
+
+export interface Organization {
+  orgId: string;
+  name: string;
+  createdAt: number;
+  status: 'active' | 'suspended';
+}
+
+export interface StoreSettings {
+  /** off: appearance re-ID only; capture: face crops as images; match: Rekognition template within one incident. */
+  faceMode: FaceMode;
+  watchlistEnabled: boolean;
+  plateReadsEnabled: boolean;
+  /** Undecided incidents auto-purge after this many hours. */
+  decisionWindowHours: number;
+  /** Object Lock retention for committed evidence. */
+  evidenceRetentionDays: number;
+  /** Customer safety notices (large-format stores only, always human-approved). */
+  customerAlertsEnabled: boolean;
+  /** Monitor must acknowledge within this many seconds before escalation. */
+  ackTimeoutSeconds: number;
+}
+
+export interface StoreRecord {
+  storeId: string;
+  orgId: string;
+  name: string;
+  /** Two-letter US state or ISO region; drives legal defaults. */
+  region: string;
+  timezone: string;
+  format: 'standard' | 'large';
+  address?: string;
+  status: 'active' | 'inactive';
+  settings: StoreSettings;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** States where face templates need a written release a shopper cannot give (see Compliance in the doc). */
+const FACE_TEMPLATES_BLOCKED = new Set(['IL']);
+/** Places with notice/consent rules or local bans: default to off until counsel signs off. */
+const FACE_REVIEW_REQUIRED = new Set(['TX', 'WA', 'CO', 'NY', 'OR', 'CA']);
+
+export function defaultSettings(region: string): StoreSettings {
+  const r = region.toUpperCase();
+  return {
+    faceMode: FACE_TEMPLATES_BLOCKED.has(r) || FACE_REVIEW_REQUIRED.has(r) ? 'off' : 'capture',
+    watchlistEnabled: false,
+    plateReadsEnabled: false,
+    decisionWindowHours: 24,
+    evidenceRetentionDays: 365,
+    customerAlertsEnabled: false,
+    ackTimeoutSeconds: 60,
+  };
+}
+
+export class SettingsError extends Error {
+  readonly status = 400 as const;
+}
+
+/** Validates a settings patch against the store's legal constraints. */
+export function applySettingsPatch(store: Pick<StoreRecord, 'region' | 'format' | 'settings'>, patch: Partial<StoreSettings>): StoreSettings {
+  const next = { ...store.settings, ...patch };
+  const region = store.region.toUpperCase();
+  if (!['off', 'capture', 'match'].includes(next.faceMode)) throw new SettingsError('faceMode must be off, capture or match');
+  if (FACE_TEMPLATES_BLOCKED.has(region) && next.faceMode === 'match') {
+    throw new SettingsError(`face matching cannot be enabled in ${region}`);
+  }
+  if (FACE_TEMPLATES_BLOCKED.has(region) && next.watchlistEnabled) {
+    throw new SettingsError(`the watchlist cannot be enabled in ${region}`);
+  }
+  if (next.watchlistEnabled && next.faceMode !== 'match') {
+    throw new SettingsError('the watchlist needs faceMode "match"');
+  }
+  if (next.customerAlertsEnabled && store.format !== 'large') {
+    throw new SettingsError('customer alerts are only for large-format stores');
+  }
+  if (!Number.isInteger(next.decisionWindowHours) || next.decisionWindowHours < 1 || next.decisionWindowHours > 72) {
+    throw new SettingsError('decisionWindowHours must be 1 to 72 (staging hard-expires at 72 h)');
+  }
+  if (!Number.isInteger(next.evidenceRetentionDays) || next.evidenceRetentionDays < 30 || next.evidenceRetentionDays > 3650) {
+    throw new SettingsError('evidenceRetentionDays must be 30 to 3650');
+  }
+  if (!Number.isInteger(next.ackTimeoutSeconds) || next.ackTimeoutSeconds < 15 || next.ackTimeoutSeconds > 600) {
+    throw new SettingsError('ackTimeoutSeconds must be 15 to 600');
+  }
+  for (const k of ['watchlistEnabled', 'plateReadsEnabled', 'customerAlertsEnabled'] as const) {
+    if (typeof next[k] !== 'boolean') throw new SettingsError(`${k} must be true or false`);
+  }
+  return next;
+}
+
+export const STORE_ID = /^[A-Za-z0-9_-]{1,64}$/;

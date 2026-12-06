@@ -1,0 +1,145 @@
+import { Duration, RemovalPolicy } from 'aws-cdk-lib';
+import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
+import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as kms from 'aws-cdk-lib/aws-kms';
+import { Construct } from 'constructs';
+
+export interface DataProps {
+  prod: boolean;
+}
+
+/** Tables, buckets and keys. Table names are generated; Lambdas receive them as environment variables. */
+export class Data extends Construct {
+  readonly organizations: dynamodb.Table;
+  readonly stores: dynamodb.Table;
+  readonly devices: dynamodb.Table;
+  readonly gateways: dynamodb.Table;
+  readonly inventory: dynamodb.Table;
+  readonly assignments: dynamodb.Table;
+  readonly inventoryUploads: dynamodb.Table;
+  readonly incidents: dynamodb.Table;
+  readonly incidentEvents: dynamodb.Table;
+  readonly breadcrumbs: dynamodb.Table;
+  readonly locks: dynamodb.Table;
+  readonly custody: dynamodb.Table;
+  readonly tombstones: dynamodb.Table;
+  readonly batteryHistory: dynamodb.Table;
+
+  readonly stagingBucket: s3.Bucket;
+  readonly vaultBucket: s3.Bucket;
+  readonly inventoryBucket: s3.Bucket;
+  readonly deviceLogBucket: s3.Bucket;
+  readonly evidenceSigningKey: kms.Key;
+
+  constructor(scope: Construct, id: string, props: DataProps) {
+    super(scope, id);
+    const removalPolicy = props.prod ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY;
+    const S = dynamodb.AttributeType.STRING;
+    const N = dynamodb.AttributeType.NUMBER;
+    const table = (name: string, pk: string, sk?: [string, dynamodb.AttributeType], ttl = false) =>
+      new dynamodb.Table(this, name, {
+        partitionKey: { name: pk, type: S },
+        sortKey: sk ? { name: sk[0], type: sk[1] } : undefined,
+        billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+        pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
+        encryption: dynamodb.TableEncryption.AWS_MANAGED,
+        timeToLiveAttribute: ttl ? 'expiresAt' : undefined,
+        removalPolicy,
+      });
+
+    this.organizations = table('Organizations', 'orgId');
+    this.stores = table('Stores', 'storeId');
+    this.stores.addGlobalSecondaryIndex({ indexName: 'OrgIndex', partitionKey: { name: 'orgId', type: S }, sortKey: { name: 'storeId', type: S } });
+
+    this.devices = table('Devices', 'moduleId');
+    this.devices.addGlobalSecondaryIndex({ indexName: 'StoreIndex', partitionKey: { name: 'storeId', type: S }, sortKey: { name: 'moduleId', type: S } });
+    // Sparse: only armed modules carry armedShard. Used by the heartbeat watchdog.
+    this.devices.addGlobalSecondaryIndex({ indexName: 'ArmedIndex', partitionKey: { name: 'armedShard', type: S }, sortKey: { name: 'lastHeartbeatAt', type: N } });
+
+    this.gateways = table('Gateways', 'gatewayId');
+    this.gateways.addGlobalSecondaryIndex({ indexName: 'StoreIndex', partitionKey: { name: 'storeId', type: S }, sortKey: { name: 'gatewayId', type: S } });
+
+    this.inventory = table('Inventory', 'storeId', ['sku', S]);
+    this.inventory.addGlobalSecondaryIndex({ indexName: 'UpcIndex', partitionKey: { name: 'storeUpc', type: S } });
+    this.assignments = table('Assignments', 'assignmentId');
+    this.assignments.addGlobalSecondaryIndex({ indexName: 'ModuleIndex', partitionKey: { name: 'moduleId', type: S }, sortKey: { name: 'startedAt', type: N } });
+    this.inventoryUploads = table('InventoryUploads', 'storeId', ['uploadId', S]);
+
+    this.incidents = table('Incidents', 'incidentId', undefined, true);
+    this.incidents.addGlobalSecondaryIndex({ indexName: 'StoreIndex', partitionKey: { name: 'storeId', type: S }, sortKey: { name: 'openedAt', type: N } });
+    this.incidentEvents = table('IncidentEvents', 'incidentId', ['sk', S], true);
+    this.breadcrumbs = table('Breadcrumbs', 'incidentId', ['sk', S], true);
+    this.locks = table('Locks', 'pk', undefined, true);
+    this.custody = table('Custody', 'incidentId', ['sk', S]);
+    this.tombstones = table('Tombstones', 'incidentId', undefined, true);
+    this.tombstones.addGlobalSecondaryIndex({ indexName: 'StoreIndex', partitionKey: { name: 'storeId', type: S }, sortKey: { name: 'purgedAt', type: N } });
+    this.batteryHistory = table('BatteryHistory', 'moduleId', ['ts', N], true);
+
+    const bucketBase: s3.BucketProps = {
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      enforceSSL: true,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      objectOwnership: s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
+      removalPolicy,
+      autoDeleteObjects: !props.prod,
+    };
+
+    // Temporary, uncommitted incident data. Step Functions purges sooner; this is the 72 h backstop.
+    this.stagingBucket = new s3.Bucket(this, 'IncidentStaging', {
+      ...bucketBase,
+      versioned: true,
+      lifecycleRules: [
+        { prefix: 'incidents/', expiration: Duration.days(3), noncurrentVersionExpiration: Duration.days(1), abortIncompleteMultipartUploadAfter: Duration.days(1) },
+      ],
+    });
+
+    // Committed evidence. Object Lock: compliance mode in prod, governance in dev so test stacks can be removed.
+    // Production target: a separate AWS account with cross-account write-only access (see docs).
+    this.vaultBucket = new s3.Bucket(this, 'EvidenceVault', {
+      ...bucketBase,
+      removalPolicy: RemovalPolicy.RETAIN,
+      autoDeleteObjects: false,
+      versioned: true,
+      objectLockEnabled: true,
+      objectLockDefaultRetention: props.prod ? s3.ObjectLockRetention.compliance(Duration.days(365)) : s3.ObjectLockRetention.governance(Duration.days(1)),
+    });
+
+    this.inventoryBucket = new s3.Bucket(this, 'InventoryFiles', {
+      ...bucketBase,
+      cors: [{ allowedMethods: [s3.HttpMethods.PUT], allowedOrigins: ['*'], allowedHeaders: ['content-type'], maxAge: 3000 }],
+      lifecycleRules: [{ expiration: Duration.days(30) }],
+    });
+
+    // Immutable raw device log written by Firehose from the IoT rule.
+    this.deviceLogBucket = new s3.Bucket(this, 'DeviceLog', {
+      ...bucketBase,
+      lifecycleRules: [{ transitions: [{ storageClass: s3.StorageClass.GLACIER_INSTANT_RETRIEVAL, transitionAfter: Duration.days(30) }], expiration: Duration.days(400) }],
+    });
+
+    this.evidenceSigningKey = new kms.Key(this, 'EvidenceSigningKey', {
+      description: 'Signs Kinga evidence manifests (ECDSA P-256)',
+      keySpec: kms.KeySpec.ECC_NIST_P256,
+      keyUsage: kms.KeyUsage.SIGN_VERIFY,
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
+  }
+
+  tableEnv(): Record<string, string> {
+    return {
+      ORGANIZATIONS_TABLE: this.organizations.tableName,
+      STORES_TABLE: this.stores.tableName,
+      DEVICES_TABLE: this.devices.tableName,
+      GATEWAYS_TABLE: this.gateways.tableName,
+      INVENTORY_TABLE: this.inventory.tableName,
+      ASSIGNMENTS_TABLE: this.assignments.tableName,
+      INVENTORY_UPLOADS_TABLE: this.inventoryUploads.tableName,
+      INCIDENTS_TABLE: this.incidents.tableName,
+      INCIDENT_EVENTS_TABLE: this.incidentEvents.tableName,
+      BREADCRUMBS_TABLE: this.breadcrumbs.tableName,
+      LOCKS_TABLE: this.locks.tableName,
+      CUSTODY_TABLE: this.custody.tableName,
+      TOMBSTONES_TABLE: this.tombstones.tableName,
+      BATTERY_HISTORY_TABLE: this.batteryHistory.tableName,
+    };
+  }
+}
