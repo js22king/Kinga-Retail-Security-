@@ -16,6 +16,7 @@ To use live data, set these from the backend stack outputs (in Amplify: environm
 | `VITE_API_URL` | `ApiUrl` |
 | `VITE_USER_POOL_ID` | `UserPoolId` |
 | `VITE_USER_POOL_CLIENT_ID` | `UserPoolClientId` |
+| `VITE_REALTIME_URL` | `RealtimeUrl` (WebSocket push) |
 
 Sign-in uses Cognito SRP with the authenticator-app (TOTP) MFA the pool requires, including first-login password change and authenticator setup. After sign-in the app reads `GET /me` for roles (Cognito groups), org and store scope. What each screen shows follows the backend's role grants (`src/rbac.ts` mirrors `src/domain/rbac.ts`); the backend still enforces every call. Staff and monitors without analytics access land on a shift view (alerts, pair, release, batteries to swap).
 
@@ -23,7 +24,7 @@ Without `VITE_API_URL` the app runs on an in-memory mock, and a header switch pr
 
 ## Real-time alerts
 
-`src/api/realtime.ts` watches each store's incidents (every 4 s while visible, 15 s in the background) and raises silent alerts: an in-app toast (critical ones stay until dismissed), a browser notification with no sound when the tab is hidden, a short vibration on phones, and the unacknowledged count in the tab title. It is written so a WebSocket stream can replace the polling without touching the screens.
+`src/api/realtime.ts` keeps a WebSocket open to `VITE_REALTIME_URL` with the Cognito ID token, reconnecting with a fresh token when API Gateway closes it. Incident events trigger an immediate refetch; Battery Low and transfer events show as notices. Polling stays on as a safety net (30 s while the socket is up, 4 s without it, 15 s in a background tab). New or escalated incidents raise silent alerts: an in-app toast (critical ones stay until dismissed), a browser notification with no sound when the tab is hidden, a short vibration on phones, and the unacknowledged count in the tab title.
 
 ## Screens (bottom dock)
 

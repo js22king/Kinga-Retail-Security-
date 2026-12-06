@@ -314,3 +314,6 @@ html, body { overflow-x: hidden; }
 @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
 .alert-enable { position: fixed; z-index: 35; right: 16px; bottom: calc(var(--nav-h) + 26px + env(safe-area-inset-bottom)); }
 @media (max-width: 620px) { .alert-enable { left: 16px; right: 16px; } }
+.live-dot { position: fixed; z-index: 21; top: calc(var(--header-h) + 8px); left: 16px; font-size: 0.7rem; letter-spacing: 0.1em; text-transform: uppercase; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-1); color: var(--text-secondary); }
+.live-dot.live { color: var(--good); border-color: var(--good); }
+.live-dot.reconnecting { color: var(--warning); border-color: var(--warning); }
