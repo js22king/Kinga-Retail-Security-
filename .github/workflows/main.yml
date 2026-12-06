@@ -1,4 +1,4 @@
- - main
+main
 jobs:
 deploy:
 runs-on: ubuntu-latest
