@@ -171,8 +171,8 @@ function Hierarchy() {
         ))}
       </Card>
       {current && (
-        <Card className="span-8" title={`${current.name} settings`} sub={can('manageUsers') ? 'Applies to this store only.' : 'Read only: only administrators can change store settings.'}>
-          <StoreSettingsForm store={current} readOnly={!can('manageUsers')} />
+        <Card className="span-8" title={`${current.name} settings`} sub={can('editStores') ? 'Applies to this store only.' : 'Read only: only administrators can change store settings.'}>
+          <StoreSettingsForm store={current} readOnly={!can('editStores')} />
         </Card>
       )}
     </div>

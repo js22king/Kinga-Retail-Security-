@@ -1,8 +1,9 @@
 import { NavLink, Link, Outlet } from 'react-router-dom';
 import { useTheme, useData } from '../hooks';
-import { ROLE_LABEL, useSession } from '../session';
+import { DEMO_LABEL, ROLE_LABEL, useSession, type DemoKey } from '../session';
 import { api, usingMock } from '../api/client';
-import type { Role } from '../api/types';
+import AlertCenter from './AlertCenter';
+import { GROUP_LABEL, type Group } from '../rbac';
 import { IconDashboard, IconMap, IconModule, IconMoon, IconSettings, IconSun, IconVault } from './icons';
 
 function ThemeToggle() {
@@ -17,7 +18,7 @@ function ThemeToggle() {
 }
 
 function Header() {
-  const { session, setDemoRole } = useSession();
+  const { session, demoKey, setDemoRole, signOut } = useSession();
   return (
     <header className="app-header">
       <Link to="/" className="brand" aria-label="Kinga Retail Security home">
@@ -26,15 +27,18 @@ function Header() {
       </Link>
       <span className="header-spacer" />
       <div className="header-meta">
+        {!usingMock && (
+          <button className="btn btn-sm btn-ghost" onClick={signOut} title={session.email}>Sign out</button>
+        )}
         {usingMock ? (
           <label className="row small" style={{ gap: 6 }}>
             <span className="sr-only">Preview as role</span>
-            <select value={session.role} onChange={(e) => setDemoRole(e.target.value as Role)} style={{ minHeight: 36, width: 'auto' }} title="Preview the dashboard as each role (demo data)">
-              {(Object.keys(ROLE_LABEL) as Role[]).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
+            <select value={demoKey} onChange={(e) => setDemoRole(e.target.value as DemoKey)} style={{ minHeight: 36, width: 'auto' }} title="Preview the dashboard as each role (demo data)">
+              {(Object.keys(DEMO_LABEL) as DemoKey[]).map((r) => <option key={r} value={r}>{DEMO_LABEL[r]}</option>)}
             </select>
           </label>
         ) : (
-          <span className="chip chip-gold">{ROLE_LABEL[session.role]}</span>
+          <span className="chip chip-gold" title={session.groups.map((g) => GROUP_LABEL[g as Group] ?? g).join(', ')}>{session.name.split(' ')[0]} · {ROLE_LABEL[session.role]}</span>
         )}
         <ThemeToggle />
       </div>
@@ -81,6 +85,7 @@ export default function Shell() {
         )}
         <Outlet />
       </main>
+      <AlertCenter />
       <BottomNav />
     </>
   );

@@ -18,7 +18,7 @@ export default function InventoryPanel({ storeId }: { storeId: string }) {
 
   return (
     <div className="grid">
-      {can('admin') && (
+      {can('uploadInventory') && (
         <Card className="span-5" title="Upload inventory" sub="CSV or Excel. SKU and description are required; UPC, unit price and category are optional. Items missing from a new file become inactive, never deleted.">
           <label className="btn btn-gold" style={{ width: '100%' }}>
             <IconUpload width={18} />{busy ? 'Reading file…' : 'Choose file'}
@@ -54,7 +54,7 @@ export default function InventoryPanel({ storeId }: { storeId: string }) {
           {msg && <div className={`banner ${msg.ok ? 'ok' : 'error'}`} style={{ marginTop: 12, marginBottom: 0 }}>{msg.text}</div>}
         </Card>
       )}
-      <Card className={can('admin') ? 'span-7' : 'span-12'} title="Items" action={<input style={{ maxWidth: 240 }} placeholder="Search name or SKU" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search inventory" />}>
+      <Card className={can('uploadInventory') ? 'span-7' : 'span-12'} title="Items" action={<input style={{ maxWidth: 240 }} placeholder="Search name or SKU" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search inventory" />}>
         {!data ? <Loading /> : data.length === 0 ? <div className="empty">No items match.</div> : (
           <div className="table-wrap">
             <table className="table">

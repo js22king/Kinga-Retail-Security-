@@ -305,3 +305,12 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.6); backdrop-filter: blur(3px); }
   h1 { font-size: 1.45rem; }
 }
 html, body { overflow-x: hidden; }
+
+/* real-time alert toasts */
+.toasts { position: fixed; z-index: 40; top: calc(var(--header-h) + 12px); right: 16px; display: grid; gap: 10px; width: min(360px, calc(100% - 32px)); }
+.toast { background: var(--surface-1); border: 1px solid var(--border-strong); border-left: 4px solid var(--gold); border-radius: 12px; padding: 12px 14px; box-shadow: var(--shadow); animation: toast-in .2s ease-out; }
+.toast-critical { border-left-color: var(--critical); }
+@keyframes toast-in { from { transform: translateY(-8px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
+.alert-enable { position: fixed; z-index: 35; right: 16px; bottom: calc(var(--nav-h) + 26px + env(safe-area-inset-bottom)); }
+@media (max-width: 620px) { .alert-enable { left: 16px; right: 16px; } }

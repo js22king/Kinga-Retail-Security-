@@ -22,7 +22,7 @@ const QUALITY: Record<SignalQuality, { label: string; color: string; icon: strin
   offline: { label: 'Offline', color: 'var(--critical)', icon: '✕' },
 };
 
-export default function Dashboard() {
+function AnalyticsDashboard() {
   const { session, can } = useSession();
   const nav = useNavigate();
   const ov = useData(() => api.overview(), [session.role], 10000);
@@ -257,4 +257,59 @@ export default function Dashboard() {
       )}
     </>
   );
+}
+
+/** Floor staff and monitors (no analytics permission): alerts first, then module health. */
+function StaffHome() {
+  const { session } = useSession();
+  const incidents = useData(() => api.incidents(session.storeIds), [session.role], 5000);
+  const modules = useData(() => api.modules(session.storeIds), [session.role], 30000);
+  const live = (incidents.data ?? []).filter((i) => ['open', 'identifying', 'tracking'].includes(i.state));
+  const order = { critical: 0, high: 1, medium: 2, low: 3 };
+  const low = (modules.data ?? []).filter((m) => m.batteryPct <= 20).sort((a, b) => a.batteryPct - b.batteryPct).slice(0, 6);
+  return (
+    <>
+      <div className="page-head">
+        <div><div className="eyebrow">On shift</div><h1>Hello, {session.name.split(' ')[0]}</h1><p>Silent alerts for your store{session.storeIds.length === 1 ? '' : 's'}. Do not engage; follow your monitor's instructions.</p></div>
+      </div>
+      <Ticker />
+      <ErrorBanner error={incidents.error} />
+      <div className="grid">
+        <Card className="span-4" title={<span className="row" style={{ gap: 8 }}>{live.some((i) => !i.acknowledged) && <span className="pulse" aria-hidden />}Active alerts</span>}>
+          <div className="stat-value gold">{live.length}</div>
+          <div className="stat-sub">{live.filter((i) => !i.acknowledged).length} awaiting acknowledgement</div>
+        </Card>
+        <Card className="span-4" title="Pair a module" sub="Scan a module, pick or scan the item">
+          <Link to="/modules?tab=tag" className="btn btn-gold" style={{ width: '100%' }}>Pair module</Link>
+        </Card>
+        <Card className="span-4" title="Release a module" sub="At checkout or when an item leaves the floor">
+          <Link to="/modules?tab=release" className="btn" style={{ width: '100%' }}>Release module</Link>
+        </Card>
+        <Card className="span-8" title="Alerts" sub="Most severe first">
+          {!incidents.data ? <Loading /> : live.length === 0 ? <div className="empty">All clear.</div> : (
+            <div className="list">
+              {[...live].sort((a, b) => Number(a.acknowledged) - Number(b.acknowledged) || order[a.severity] - order[b.severity]).map((i) => (
+                <Link key={i.id} to={`/incidents/${i.id}`} className="list-item" style={{ textDecoration: 'none', color: 'inherit' }}>
+                  <SeverityChip s={i.severity} />
+                  <div style={{ flex: 1, minWidth: 0 }}><strong>{i.item?.description ?? `Module ${i.moduleId}`}</strong><div className="small muted">{i.zone} · {TRIGGER_LABEL[i.trigger as keyof typeof TRIGGER_LABEL] ?? i.trigger} · {timeAgo(i.openedAt)}</div></div>
+                </Link>
+              ))}
+            </div>
+          )}
+        </Card>
+        <Card className="span-4" title="Batteries to swap" sub="20% or lower">
+          {!modules.data ? <Loading /> : low.length === 0 ? <div className="empty small">None</div> : (
+            <div className="list">{low.map((m) => (
+              <div key={m.id} className="list-item"><strong className="mono" style={{ flex: 1 }}>{m.id}</strong><Battery pct={m.batteryPct} compact /></div>
+            ))}</div>
+          )}
+        </Card>
+      </div>
+    </>
+  );
+}
+
+export default function Dashboard() {
+  const { can } = useSession();
+  return can('analytics') ? <AnalyticsDashboard /> : <StaffHome />;
 }

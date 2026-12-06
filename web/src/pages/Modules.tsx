@@ -146,9 +146,10 @@ function Release({ storeId, onDone }: { storeId: string; onDone: () => void }) {
 }
 
 export default function Modules() {
-  const { session } = useSession();
+  const { session, can } = useSession();
   const [params, setParams] = useSearchParams();
-  const tab = (params.get('tab') as Tab) || 'fleet';
+  const tabs = (Object.keys(TABS) as Tab[]).filter((t) => (t === 'tag' || t === 'release' ? can('tagModules') : true));
+  const tab = tabs.includes(params.get('tab') as Tab) ? (params.get('tab') as Tab) : 'fleet';
   const pallet = params.get('pallet') === '1';
   const [storeId, setStoreId] = useState(session.storeIds[0] ?? '');
   const [q, setQ] = useState('');
@@ -165,7 +166,7 @@ export default function Modules() {
         {tab !== 'fleet' && <StorePicker value={storeId} onChange={setStoreId} />}
       </div>
       <div className="tabs" role="tablist" style={{ marginBottom: 16 }}>
-        {(Object.keys(TABS) as Tab[]).map((t) => <button key={t} role="tab" aria-selected={tab === t} onClick={() => setParams({ tab: t })}>{TABS[t]}</button>)}
+        {tabs.map((t) => <button key={t} role="tab" aria-selected={tab === t} onClick={() => setParams({ tab: t })}>{TABS[t]}</button>)}
       </div>
       <ErrorBanner error={error} />
       {tab === 'tag' && (
@@ -203,7 +204,7 @@ export default function Modules() {
                       <td style={{ minWidth: 220 }}><Battery pct={m.batteryPct} months={m.lifeLeftMonths} /></td>
                       <td className="num">{m.batteryVoltage !== undefined ? `${m.batteryVoltage.toFixed(2)} V` : '—'}</td>
                       <td className="num muted">{timeAgo(m.lastHeartbeat)}</td>
-                      <td>{m.assignment && m.status !== 'tracking' && (
+                      <td>{m.assignment && m.status !== 'tracking' && can('tagModules') && (
                         <button className="btn btn-sm" onClick={async () => { await api.release(m.storeId, m.id); refresh(); }}>Release</button>
                       )}</td>
                     </tr>

@@ -9,7 +9,21 @@ npm run dev        # http://localhost:5173, runs on built-in demo data
 npm run build      # type-checks and writes web/dist
 ```
 
-Set `VITE_API_URL` to the backend's `ApiUrl` stack output to use live data. Sign-in is not wired yet: for now the app reads a Cognito ID token from `localStorage['kinga-token']`. Without `VITE_API_URL` the app runs on an in-memory mock, and a header switch previews each role (administrator, regional manager, store operator).
+To use live data, set these from the backend stack outputs (in Amplify: environment variables):
+
+| Variable | Stack output |
+|---|---|
+| `VITE_API_URL` | `ApiUrl` |
+| `VITE_USER_POOL_ID` | `UserPoolId` |
+| `VITE_USER_POOL_CLIENT_ID` | `UserPoolClientId` |
+
+Sign-in uses Cognito SRP with the authenticator-app (TOTP) MFA the pool requires, including first-login password change and authenticator setup. After sign-in the app reads `GET /me` for roles (Cognito groups), org and store scope. What each screen shows follows the backend's role grants (`src/rbac.ts` mirrors `src/domain/rbac.ts`); the backend still enforces every call. Staff and monitors without analytics access land on a shift view (alerts, pair, release, batteries to swap).
+
+Without `VITE_API_URL` the app runs on an in-memory mock, and a header switch previews each role, including floor staff. A new demo alert arrives about every 30 seconds.
+
+## Real-time alerts
+
+`src/api/realtime.ts` watches each store's incidents (every 4 s while visible, 15 s in the background) and raises silent alerts: an in-app toast (critical ones stay until dismissed), a browser notification with no sound when the tab is hidden, a short vibration on phones, and the unacknowledged count in the tab title. It is written so a WebSocket stream can replace the polling without touching the screens.
 
 ## Screens (bottom dock)
 
@@ -33,4 +47,4 @@ Incidents (`/#/incidents`) are reached from dashboard triage. The Stolen confirm
 - System health is derived from `analytics/overview`; the 7-day buffer tile shows the configured `videoBufferDays` until the edge box reports live status.
 - Notification preferences use `/me/preferences`; the minimum-severity filter stays on the device because the backend has no field for it.
 
-Deployment: `amplify.yml` at the repo root builds this folder and publishes `web/dist`. Routing uses hash URLs, so no rewrite rules are needed.
+Deployment: Amplify runs `npm install` and `npm run build` at the repo root. The root `package.json` installs this folder (postinstall), builds it, and copies the output to `/dist`. `amplify.yml` describes the same build for Amplify apps that read it. Routing uses hash URLs, so no rewrite rules are needed.

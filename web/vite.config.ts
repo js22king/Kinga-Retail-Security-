@@ -4,6 +4,8 @@ import react from '@vitejs/plugin-react';
 // VITE_API_URL points at the backend; without it the app runs on built-in mock data.
 export default defineConfig({
   plugins: [react()],
+  // amazon-cognito-identity-js expects Node's `global`.
+  define: { global: 'globalThis' },
   server: {
     proxy: process.env.API_PROXY ? { '/api': process.env.API_PROXY } : undefined,
   },

@@ -61,7 +61,7 @@ export default function IncidentDetail() {
 
       <div className="grid">
         <Card className="span-4" title="Decision" sub={inc.decisionDeadline ? `Auto-purges ${new Date(inc.decisionDeadline).toLocaleString()} if undecided` : 'Data stays temporary until someone commits it'}>
-          {!inc.acknowledged && ['open', 'identifying', 'tracking'].includes(inc.state) && (
+          {!inc.acknowledged && can('decideIncidents') && ['open', 'identifying', 'tracking'].includes(inc.state) && (
             <button className="btn btn-gold" style={{ width: '100%', marginBottom: 10 }} disabled={busy} onClick={async () => {
               setBusy(true); setActionErr(null);
               try { const r = await api.acknowledge(id); if (r) setData(r); } catch (e) { setActionErr((e as Error).message); } finally { setBusy(false); }
@@ -76,7 +76,7 @@ export default function IncidentDetail() {
                 <button className="btn btn-danger" disabled={busy} onClick={openStolen}>Stolen…</button>
               )}
               {allowed.includes('stolen') && !can('confirmStolen') && (
-                <p className="small muted">Only a store operator can confirm Stolen.</p>
+                <p className="small muted">Only a store operator on monitor duty can confirm Stolen.</p>
               )}
             </div>
           )}

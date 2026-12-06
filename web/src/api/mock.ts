@@ -158,8 +158,24 @@ function allowed(i: Incident): Incident['allowedActions'] {
 }
 const withAllowed = (i: Incident) => ({ ...i, allowedActions: allowed(i) });
 
+// Demo: a new silent alert arrives every ~30 s so the real-time path can be seen.
+let lastSim = Date.now();
+let simN = 0;
+function simulateAlert() {
+  if (Date.now() - lastSim < 30_000) return;
+  lastSim = Date.now();
+  const m = modules.filter((x) => x.assignment && x.storeId === 'st-101')[simN % 5];
+  simN++;
+  if (!m) return;
+  incidents.unshift({
+    id: `INC-${24120 + simN}`, storeId: m.storeId, storeName: storeName(m.storeId), zone: m.zone, moduleId: m.id, tier: m.tier,
+    trigger: m.tier === 'premium' ? 'left_zone' : 'tamper', severity: m.tier === 'premium' ? 'high' : 'medium', state: 'open', acknowledged: false,
+    openedAt: new Date().toISOString(), item: m.assignment ? { sku: m.assignment.sku, description: m.assignment.description } : undefined,
+  });
+}
+
 export const mock = {
-  incidents: () => delay(incidents.map(withAllowed)),
+  incidents: () => { simulateAlert(); return delay(incidents.map(withAllowed)); },
   incident: (id: string) => { const i = incidents.find((x) => x.id === id); return delay(i ? withAllowed(i) : null); },
   acknowledge(id: string) {
     const inc = incidents.find((i) => i.id === id);

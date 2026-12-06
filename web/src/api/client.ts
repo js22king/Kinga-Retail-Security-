@@ -2,6 +2,7 @@
 // shapes per docs/api.md) and adapts responses into the UI's view models in
 // ./types; otherwise it serves the in-memory mock.
 import { mock, setMockRole } from './mock';
+import { idToken } from '../auth';
 import type {
   AnalyticsOverview, CadStatus, Gateway, Handoff, Incident, IncidentAction, IncidentState, InventoryItem, ItemTaken,
   Module, Org, RecoveredAsset, Role, Severity, Store, StoreSettings, UploadPreview, User, UserAudit,
@@ -11,13 +12,17 @@ import type {
 const BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '');
 export const usingMock = !BASE;
 
-let token: string | null = null;
 let orgId = 'org-1';
 const storeNames = new Map<string, string>();
-export function setSession(s: { token?: string | null; orgId?: string; role?: Role }) {
-  if (s.token !== undefined) token = s.token;
+let onUnauthorized: () => void = () => {};
+export function setSession(s: { orgId?: string; role?: Role; onUnauthorized?: () => void }) {
   if (s.orgId) orgId = s.orgId;
   if (s.role) setMockRole(s.role);
+  if (s.onUnauthorized) onUnauthorized = s.onUnauthorized;
+}
+async function authHeader(): Promise<Record<string, string>> {
+  const t = await idToken();
+  return t ? { Authorization: `Bearer ${t}` } : {};
 }
 
 async function http<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -25,10 +30,11 @@ async function http<T>(method: string, path: string, body?: unknown): Promise<T>
     method,
     headers: {
       ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(await authHeader()),
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
+  if (res.status === 401) onUnauthorized();
   if (!res.ok) {
     let msg = `${res.status} ${res.statusText}`;
     try {
@@ -131,7 +137,12 @@ async function acrossStores<T>(storeIds: string[], path: (s: string) => string, 
 }
 
 /* ------------------------------ API ------------------------------ */
+export interface Me { sub: string; orgId: string | null; roles: string[]; stores: string[] }
+
 export const api = {
+  me: (): Promise<Me> => get('/me'),
+  disclaimer: (): Promise<{ version: string; text: string }> =>
+    usingMock ? Promise.resolve({ version: 'demo', text: '' }) : fetch(`${BASE}/legal/disclaimer`).then((r) => r.json()),
   incidents: (storeIds: string[]): Promise<Incident[]> =>
     usingMock ? mock.incidents() : acrossStores(storeIds, (s) => `/stores/${enc(s)}/incidents`, (b) => b.incidents.map(toIncident)),
   incident: async (id: string): Promise<Incident | null> => (usingMock ? mock.incident(id) : toIncident(await get(`/incidents/${enc(id)}`))),
@@ -328,7 +339,7 @@ export const api = {
   /** CAD export package, from GET /incidents/{id}/cad?format=eido|text. */
   cadExport: async (incidentId: string, format: 'eido' | 'text'): Promise<Blob> => {
     if (usingMock) return mock.cadExport(incidentId, format);
-    const res = await fetch(`${BASE}/incidents/${enc(incidentId)}/cad?format=${format}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    const res = await fetch(`${BASE}/incidents/${enc(incidentId)}/cad?format=${format}`, { headers: await authHeader() });
     if (!res.ok) throw new Error(`CAD export failed (${res.status})`);
     return res.blob();
   },
