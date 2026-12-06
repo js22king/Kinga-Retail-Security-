@@ -1,0 +1,18 @@
+version: 1
+# Builds the web dashboard in /web. VITE_API_URL (set in Amplify environment
+# variables) points it at the backend; without it the app shows demo data.
+frontend:
+  phases:
+    preBuild:
+      commands:
+        - npm ci --prefix web
+    build:
+      commands:
+        - npm run build --prefix web
+  artifacts:
+    baseDirectory: web/dist
+    files:
+      - '**/*'
+  cache:
+    paths:
+      - web/node_modules/**/*
