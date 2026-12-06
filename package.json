@@ -15,7 +15,8 @@
     "test:watch": "vitest",
     "synth": "cdk synth --quiet",
     "deploy": "cdk deploy",
-    "diff": "cdk diff"
+    "diff": "cdk diff",
+    "create-admin": "tsx scripts/create-admin.ts"
   },
   "dependencies": {
     "@aws-sdk/client-apigatewaymanagementapi": "^3.1185.0",
@@ -37,6 +38,7 @@
     "ulid": "^3.0.1"
   },
   "devDependencies": {
+    "@aws-sdk/client-cloudformation": "^3.1185.0",
     "@types/aws-lambda": "^8.10.164",
     "@types/node": "^22.10.0",
     "aws-cdk": "^2.1149.0",
