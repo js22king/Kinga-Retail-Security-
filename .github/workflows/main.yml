@@ -26,5 +26,5 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: us-east-1
       - name: Deploy to AWS
-``` Copy this entire block, open the editor on GitHub, replace all existing text, and commit the changes.
+
 
