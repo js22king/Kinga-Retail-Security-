@@ -30,6 +30,7 @@ export const TABLE_ENV = {
   OTA_DEPLOYMENTS_TABLE: 'ota',
   STORE_FEED_TABLE: 'feed',
   SIGHTINGS_TABLE: 'sightings',
+  USER_PREFS_TABLE: 'prefs',
   FIRMWARE_BUCKET: 'firmware',
   ACCOUNT_ID: '123456789012',
   OTA_PRESIGN_ROLE_ARN: 'arn:aws:iam::123456789012:role/presign',

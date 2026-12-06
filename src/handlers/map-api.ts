@@ -1,4 +1,4 @@
-import { GetCommand, UpdateCommand, PutCommand } from '@aws-sdk/lib-dynamodb';
+import { BatchGetCommand, GetCommand, UpdateCommand, PutCommand } from '@aws-sdk/lib-dynamodb';
 import { ddb } from '../lib/aws.js';
 import { tables } from '../lib/env.js';
 import { queryAll } from '../lib/ddb-util.js';
@@ -71,6 +71,7 @@ export const handler = router({
     const [gateways, devices] = await Promise.all([gatewaysOf(storeId), devicesOf(storeId)]);
     const placements = placementMap(gateways);
     const positions = await positionsFor(devices.map((d) => d.moduleId), placements, now);
+    const items = await itemsFor(storeId, devices);
     return json(200, {
       storeId,
       floorPlan: store.floorPlan ?? null,
@@ -83,6 +84,7 @@ export const handler = router({
         inIncident: Boolean(d.openIncidentId),
         inTransit: Boolean(d.transferId),
         batteryPct: d.batteryPct,
+        item: items.get(d.moduleId) ?? null,
         position: positions.get(d.moduleId) ?? null,
       })),
     });
@@ -151,6 +153,25 @@ async function positionsFor(moduleIds: readonly string[], placements: ReadonlyMa
       }),
     );
   }
+  return out;
+}
+
+/** Current merchandise per module: assignment -> inventory item. */
+async function itemsFor(storeId: string, devices: readonly DeviceRecord[]): Promise<Map<string, { sku: string; description: string }>> {
+  const out = new Map<string, { sku: string; description: string }>();
+  const assigned = devices.filter((d) => d.currentAssignmentId);
+  const skuByModule = new Map<string, string>();
+  for (let i = 0; i < assigned.length; i += 100) {
+    const res = await ddb.send(new BatchGetCommand({ RequestItems: { [tables.assignments]: { Keys: assigned.slice(i, i + 100).map((d) => ({ assignmentId: d.currentAssignmentId })) } } }));
+    for (const a of (res.Responses?.[tables.assignments] ?? []) as Assignment[]) if (!a.endedAt) skuByModule.set(a.moduleId, a.sku);
+  }
+  const skus = [...new Set(skuByModule.values())];
+  const desc = new Map<string, string>();
+  for (let i = 0; i < skus.length; i += 100) {
+    const res = await ddb.send(new BatchGetCommand({ RequestItems: { [tables.inventory]: { Keys: skus.slice(i, i + 100).map((sku) => ({ storeId, sku })) } } }));
+    for (const it of (res.Responses?.[tables.inventory] ?? []) as InventoryItem[]) desc.set(it.sku, it.description);
+  }
+  for (const [moduleId, sku] of skuByModule) out.set(moduleId, { sku, description: desc.get(sku) ?? sku });
   return out;
 }
 

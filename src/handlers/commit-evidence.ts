@@ -129,8 +129,8 @@ async function commit(incidentId: string, decision: MonitorDecision) {
     new UpdateCommand({
       TableName: tables.incidents,
       Key: { incidentId },
-      UpdateExpression: 'SET manifestDigest = :d, vaultPrefix = :p',
-      ExpressionAttributeValues: { ':d': signed.digestHex, ':p': prefix },
+      UpdateExpression: 'SET manifestDigest = :d, vaultPrefix = :p, evidenceFiles = :n, evidenceClips = :c, retainUntil = :r',
+      ExpressionAttributeValues: { ':d': signed.digestHex, ':p': prefix, ':n': files.length, ':c': files.filter((f) => f.kind === 'clips').length, ':r': until.getTime() },
     }),
   );
   await publish('Incident Stolen', incident);

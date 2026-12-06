@@ -7,10 +7,10 @@ Base URL: the `ApiUrl` stack output. Every route needs `Authorization: Bearer <C
 | Method and path | Body | Returns |
 |---|---|---|
 | `GET /stores/{storeId}/incidents` | | `{ incidents: Summary[] }` newest first, up to 100 |
-| `GET /incidents/{incidentId}` | | `Summary` + `modules`, `stolen`, `prefillItemsTaken` |
+| `GET /incidents/{incidentId}` | | `Summary` + `modules`, `stolen`, `prefillItemsTaken`, `track: [{ lat, lon, ts, speedMps, accuracyM, moduleId }]` (Premium GNSS, oldest first, last hour) |
 | `POST /incidents/{incidentId}/actions` | `{ action, reason?, itemsTaken?, note? }` | `202 { incidentId, action, nextState }` |
 
-`Summary`: `{ incidentId, storeId, state, trigger: { eventType, source, sourceId, zone }, openedAt, decisionDeadline, eventCount, likelyDeadBattery, items: [{ moduleId, displayId, description }], allowedActions, waitingForDecision }`
+`Summary`: `{ incidentId, storeId, state, trigger: { eventType, source, sourceId, zone }, openedAt, decisionDeadline, eventCount, likelyDeadBattery, items: [{ moduleId, displayId, description }], allowedActions, waitingForDecision, acknowledged, acknowledgedAt }`
 
 - `state`: `OPEN | TRACKING | STOLEN | RECOVERED | CLOSED` (purged incidents are deleted; only a tombstone remains)
 - `action`: `confirm_subject | false_alarm | no_theft | stolen | recovered | close`
@@ -18,6 +18,7 @@ Base URL: the `ApiUrl` stack output. Every route needs `Authorization: Bearer <C
 - `allowedActions` already accounts for the caller's role, so show only those buttons.
 - `409` when another monitor decided first, the action does not fit the state, or the decision window closed.
 
+| `POST /incidents/{incidentId}/acknowledge` | | monitor has seen it: sets `acknowledgedBy/At`, no state change |
 | `GET /incidents/{incidentId}/cad?format=eido\|text` | | CAD export package (committed incidents only) |
 | `GET /incidents/{incidentId}/custody` | | `{ verified, problems, head, anchor, entries }` hash-chained chain of custody |
 
@@ -61,7 +62,7 @@ Modules in transit stay armed: a tamper still opens an incident, but leaving the
 |---|---|---|
 | `PUT /stores/{storeId}/floor-plan` | `{ widthM, heightM, floors?, perimeter?: [{x,y}], imageKey? }` | plan |
 | `PUT /stores/{storeId}/gateways/{gatewayId}` | `{ x, y, floor?, zone?, label? }` | placement |
-| `GET /stores/{storeId}/map` | | `{ floorPlan, gateways: [{ gatewayId, x, y, quality, placed, ... }], modules: [{ moduleId, armed, inIncident, inTransit, batteryPct, position: { x, y, floor, accuracyM, zone, nearestGatewayId } \| null }] }` |
+| `GET /stores/{storeId}/map` | | `{ floorPlan, gateways: [{ gatewayId, x, y, quality, placed, ... }], modules: [{ moduleId, armed, inIncident, inTransit, batteryPct, item: { sku, description } \| null, position: { x, y, floor, accuracyM, zone, nearestGatewayId } \| null }] }` |
 | `GET /stores/{storeId}/locate?q=` | | `{ results: [{ sku, description, modules: [{ moduleId, position }] }] }` |
 | `GET /stores/{storeId}/feed?since=` | | `{ events: [{ at, type, summary, ref }] }` newest first, 7 days |
 | `GET /legal/disclaimer` | | `{ version, text }` (no sign-in) |
@@ -80,6 +81,14 @@ Positions are an RSSI-weighted centroid of the gateways that heard the module in
 | `POST /ota/deployments/{id}/cancel` | | |
 
 Staged rollouts start 20 devices a minute and abort above 10% failures. Standard modules are flashed by their store's gateways over BLE.
+
+## Me and evidence locker
+
+| Method and path | Body | Returns |
+|---|---|---|
+| `GET /me` | | `{ sub, orgId, roles, stores }` |
+| `GET /me/preferences`, `PUT /me/preferences` | `{ incidentAlerts, batteryAlerts, transitAlerts, otaAlerts: ("push"\|"sms"\|"email")[], dailyDigest, quietHours?: { start, end, timezone }, haptics, theme: dark\|light\|system }` (partial) | preferences; monitors must keep an incident alert channel |
+| `GET /orgs/{orgId}/evidence?storeId=` | | `{ cases: [{ incidentId, storeId, storeName, state, openedAt, committedAt, moduleIds, items, manifestDigest, evidenceFiles, evidenceClips, retainUntil, cadStatus, cadExportedAt }] }` |
 
 ## Audit (org_admin)
 

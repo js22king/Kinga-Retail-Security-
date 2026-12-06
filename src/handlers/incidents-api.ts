@@ -17,6 +17,7 @@ import { cadInput } from './cad-export.js';
  *   GET  /incidents/{incidentId}             detail, allowed actions, pre-filled Stolen item list
  *   POST /incidents/{incidentId}/actions     confirm_subject | false_alarm | no_theft | stolen | recovered | close
  *   GET  /incidents/{incidentId}/cad?format=eido|text   CAD export (committed incidents only)
+ *   POST /incidents/{incidentId}/acknowledge  monitor has seen it (stops escalation, no state change)
  *
  * Decisions resume the incident's Step Functions execution through its task token. The token is
  * claimed with a conditional write first, so two monitors pressing at once cannot both win.
@@ -38,11 +39,20 @@ export const handler = router({
 
   'GET /incidents/{incidentId}': async (event, p) => {
     const incident = await loadAuthorized(pathParam(event, 'incidentId'), p);
+    const track = await queryAll<{ lat: number; lon: number; ts: number; speedMps?: number; accuracyM?: number; moduleId: string }>({
+      TableName: tables.breadcrumbs,
+      KeyConditionExpression: 'incidentId = :i',
+      ExpressionAttributeValues: { ':i': incident.incidentId },
+      ScanIndexForward: false,
+      Limit: 3600,
+    });
     return json(200, {
       ...summary(incident, p),
       modules: incident.modules,
       stolen: incident.stolen,
       prefillItemsTaken: prefillItemsTaken(incident.modules),
+      // Premium GNSS path, oldest first (last hour at 1 Hz).
+      track: track.reverse().map(({ lat, lon, ts, speedMps, accuracyM, moduleId }) => ({ lat, lon, ts, speedMps, accuracyM, moduleId })),
     });
   },
 
@@ -54,6 +64,24 @@ export const handler = router({
       return { statusCode: 200, headers: { 'content-type': 'text/plain; charset=utf-8' }, body: buildCadText(input) };
     }
     return json(200, buildEido(input));
+  },
+
+  'POST /incidents/{incidentId}/acknowledge': async (event, p) => {
+    const incidentId = pathParam(event, 'incidentId');
+    const incident = await loadAuthorized(incidentId, p);
+    if (!p.roles.includes('monitor')) throw new HttpError(403, 'requires role: monitor');
+    if (incident.state !== 'OPEN' && incident.state !== 'TRACKING') throw new HttpError(409, `incident is ${incident.state}`);
+    const at = Date.now();
+    await ddb.send(
+      new UpdateCommand({
+        TableName: tables.incidents,
+        Key: { incidentId },
+        UpdateExpression: 'SET acknowledgedBy = if_not_exists(acknowledgedBy, :by), acknowledgedAt = if_not_exists(acknowledgedAt, :at), assignedMonitor = if_not_exists(assignedMonitor, :by)',
+        ExpressionAttributeValues: { ':by': p.sub, ':at': at },
+      }),
+    );
+    await appendCustody(incidentId, { actor: p.sub, action: 'acknowledge' }, at);
+    return json(200, { incidentId, acknowledged: true });
   },
 
   'POST /incidents/{incidentId}/actions': async (event, p) => {
@@ -125,5 +153,7 @@ function summary(i: IncidentRecord, p: Principal) {
     items: i.modules.flatMap((m) => (m.merchandise ? [{ moduleId: m.moduleId, displayId: m.displayId, description: m.merchandise.description }] : [])),
     allowedActions: allowedActions(i.state).filter((a) => roleMayPerform(p.roles, a)),
     waitingForDecision: Boolean(i.taskToken),
+    acknowledged: Boolean((i as IncidentRecord & { acknowledgedAt?: number }).acknowledgedAt),
+    acknowledgedAt: (i as IncidentRecord & { acknowledgedAt?: number }).acknowledgedAt,
   };
 }

@@ -129,6 +129,7 @@ export class KingaStack extends Stack {
     const mapApi = fn('map-api', { timeout: Duration.seconds(29), memorySize: 1024 });
     const auditApi = fn('audit-api', { timeout: Duration.seconds(29) });
     const auditAnchor = fn('audit-anchor', { timeout: Duration.minutes(5) });
+    const meApi = fn('me-api', { timeout: Duration.seconds(29) });
 
     // ---------- Permissions (least privilege per function) ----------
     const t = data;
@@ -180,6 +181,7 @@ export class KingaStack extends Stack {
     ingestLocation.addToRolePolicy(new iam.PolicyStatement({ actions: ['geo:BatchUpdateDevicePosition'], resources: [tracker.attrArn] }));
 
     t.incidents.grantReadWriteData(incidentsApi);
+    t.breadcrumbs.grantReadData(incidentsApi);
     for (const f of [incidentsApi, cadExport]) {
       t.breadcrumbs.grantReadData(f);
       t.stores.grantReadData(f);
@@ -211,6 +213,9 @@ export class KingaStack extends Stack {
       resources: [`arn:${this.partition}:iot:${this.region}:${this.account}:job/kinga-*`, `arn:${this.partition}:iot:${this.region}:${this.account}:thinggroup/kinga-*`],
     }));
     adminApi.addToRolePolicy(new iam.PolicyStatement({ actions: ['iot:CreateThingGroup', 'iot:TagResource'], resources: [`arn:${this.partition}:iot:${this.region}:${this.account}:thinggroup/kinga-*`] }));
+
+    t.userPrefs.grantReadWriteData(meApi);
+    for (const tbl of [t.stores, t.incidents]) tbl.grantReadData(meApi);
 
     // Map, asset finder, feed.
     for (const tbl of [t.stores, t.gateways]) tbl.grantReadWriteData(mapApi);
@@ -344,7 +349,8 @@ export class KingaStack extends Stack {
       corsPreflight: { allowOrigins: ['*'], allowHeaders: ['authorization', 'content-type'], allowMethods: [apigw.CorsHttpMethod.ANY] },
     });
     const routes: [lambda.IFunction, string[]][] = [
-      [incidentsApi, ['GET /stores/{storeId}/incidents', 'GET /incidents/{incidentId}', 'POST /incidents/{incidentId}/actions', 'GET /incidents/{incidentId}/cad']],
+      [incidentsApi, ['GET /stores/{storeId}/incidents', 'GET /incidents/{incidentId}', 'POST /incidents/{incidentId}/actions', 'POST /incidents/{incidentId}/acknowledge', 'GET /incidents/{incidentId}/cad']],
+      [meApi, ['GET /me', 'GET /me/preferences', 'PUT /me/preferences', 'GET /orgs/{orgId}/evidence']],
       [modulesApi, ['POST /stores/{storeId}/modules', 'GET /stores/{storeId}/modules', 'POST /stores/{storeId}/modules/{moduleId}/assign', 'POST /stores/{storeId}/pallets', 'POST /stores/{storeId}/modules/{moduleId}/release']],
       [inventoryApi, ['POST /stores/{storeId}/inventory/uploads', 'GET /stores/{storeId}/inventory/uploads/{uploadId}', 'POST /stores/{storeId}/inventory/uploads/{uploadId}/apply', 'GET /stores/{storeId}/inventory', 'GET /stores/{storeId}/inventory/barcode/{upc}']],
       [adminApi, ['POST /orgs', 'GET /orgs/{orgId}/stores', 'POST /orgs/{orgId}/stores', 'GET /stores/{storeId}', 'PATCH /stores/{storeId}', 'POST /orgs/{orgId}/users', 'GET /orgs/{orgId}/users/{username}', 'PUT /orgs/{orgId}/users/{username}/access']],

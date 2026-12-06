@@ -23,6 +23,7 @@ export class Data extends Construct {
   readonly locks: dynamodb.Table;
   readonly auditLog: dynamodb.Table;
   readonly storeFeed: dynamodb.Table;
+  readonly userPrefs: dynamodb.Table;
   readonly sightings: dynamodb.Table;
   readonly auditHeads: dynamodb.Table;
   readonly transfers: dynamodb.Table;
@@ -82,6 +83,7 @@ export class Data extends Construct {
     this.auditLog = table('AuditLog', 'stream', ['seq', N]);
     this.auditHeads = table('AuditHeads', 'stream');
     this.storeFeed = table('StoreFeed', 'storeId', ['sk', S], true);
+    this.userPrefs = table('UserPreferences', 'sub');
     this.sightings = table('ModuleSightings', 'moduleId', ['gatewayId', S], true);
     this.transfers = table('Transfers', 'transferId');
     this.transfers.addGlobalSecondaryIndex({ indexName: 'OrgIndex', partitionKey: { name: 'orgId', type: S }, sortKey: { name: 'createdAt', type: N } });
@@ -170,6 +172,7 @@ export class Data extends Construct {
       FIRMWARE_TABLE: this.firmware.tableName,
       OTA_DEPLOYMENTS_TABLE: this.otaDeployments.tableName,
       STORE_FEED_TABLE: this.storeFeed.tableName,
+      USER_PREFS_TABLE: this.userPrefs.tableName,
       SIGHTINGS_TABLE: this.sightings.tableName,
       TOMBSTONES_TABLE: this.tombstones.tableName,
       BATTERY_HISTORY_TABLE: this.batteryHistory.tableName,
