@@ -43,7 +43,7 @@ export default function SignIn({ onSignedIn, error: initialError }: { onSignedIn
         {error && <div className="banner error" role="alert" style={{ margin: 0 }}>{error}</div>}
 
         {step.kind === 'password' && <>
-          <label className="field">Email<input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} autoFocus /></label>
+          <label className="field">Username or email<input type="text" autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} required value={email} onChange={(e) => setEmail(e.target.value)} autoFocus /></label>
           <label className="field">Password<input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} /></label>
         </>}
         {step.kind === 'newPassword' && (
