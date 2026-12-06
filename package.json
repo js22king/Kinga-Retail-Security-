@@ -1,0 +1,12 @@
+{
+  "name": "kinga-retail-security-web-host",
+  "private": true,
+  "description": "Build entry for Amplify: installs and builds the web app in /web and copies its output to /dist.",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "postinstall": "npm ci --prefix web",
+    "build": "npm run build --prefix web && node -e \"const fs=require('fs');fs.rmSync('dist',{recursive:true,force:true});fs.cpSync('web/dist','dist',{recursive:true})\""
+  }
+}
