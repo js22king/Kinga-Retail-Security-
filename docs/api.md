@@ -112,6 +112,28 @@ All accept `?storeId=` to narrow to one store; otherwise they cover every store 
 
 Severity: `critical` = Stolen; `high` = Premium module off-site or 3+ modules; `medium` = single tamper or breach; `low` = silent module with a dead battery.
 
+## Realtime push (WebSocket)
+
+Connect to the `RealtimeUrl` stack output with the Cognito **ID token** as a query parameter (browsers cannot set headers on a WebSocket):
+
+```
+wss://<api-id>.execute-api.<region>.amazonaws.com/live?token=<Cognito ID token>
+```
+
+The connection is refused without a valid token. Every message is JSON:
+
+```json
+{ "type": "Incident Opened", "source": "kinga.incidents", "at": "2026-12-06T10:00:00Z", "detail": { "incidentId": "...", "storeId": "...", "orgId": "..." } }
+```
+
+| source | types | permission needed |
+|---|---|---|
+| `kinga.incidents` | Incident Opened, Subject Confirmed, Incident Stolen, Incident Recovered, Incident Closed, Incident Purged | `incident:read` |
+| `kinga.modules` | Battery Low | `module:read` |
+| `kinga.transfers` | Transfer Overdue, Transfer Module Misrouted | `store:read` |
+
+A client receives an event only if it is in the same organization and its store scope covers the event's `storeId` (or either store of a transfer). `detail` is the same media-free payload as the event bus, so treat each message as a signal and refetch the record over HTTP. Send `{"action":"ping"}` to keep the socket alive (reply: `{"type":"pong"}`). API Gateway closes connections after 2 hours or when the token expires, so reconnect with a fresh token on close.
+
 ## Device messages (MQTT)
 
 | Topic | Payload | Signed |

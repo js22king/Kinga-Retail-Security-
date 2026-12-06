@@ -17,6 +17,7 @@ export const tables = {
   get storeFeed() { return env('STORE_FEED_TABLE'); },
   get sightings() { return env('SIGHTINGS_TABLE'); },
   get userPrefs() { return env('USER_PREFS_TABLE'); },
+  get connections() { return env('CONNECTIONS_TABLE'); },
   get devices() { return env('DEVICES_TABLE'); },
   get inventory() { return env('INVENTORY_TABLE'); },
   get assignments() { return env('ASSIGNMENTS_TABLE'); },

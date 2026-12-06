@@ -7,8 +7,8 @@ import * as cwActions from 'aws-cdk-lib/aws-cloudwatch-actions';
 import * as events from 'aws-cdk-lib/aws-events';
 import * as targets from 'aws-cdk-lib/aws-events-targets';
 import * as apigw from 'aws-cdk-lib/aws-apigatewayv2';
-import { HttpJwtAuthorizer } from 'aws-cdk-lib/aws-apigatewayv2-authorizers';
-import { HttpLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
+import { HttpJwtAuthorizer, WebSocketLambdaAuthorizer } from 'aws-cdk-lib/aws-apigatewayv2-authorizers';
+import { HttpLambdaIntegration, WebSocketLambdaIntegration } from 'aws-cdk-lib/aws-apigatewayv2-integrations';
 import * as firehose from 'aws-cdk-lib/aws-kinesisfirehose';
 import * as iam from 'aws-cdk-lib/aws-iam';
 import * as iot from 'aws-cdk-lib/aws-iot';
@@ -370,6 +370,32 @@ export class KingaStack extends Stack {
         api.addRoutes({ path: routePath, methods: [method as apigw.HttpMethod], integration });
       }
     }
+
+    // ---------- Realtime push (WebSocket) ----------
+    const wsAuth = fn('ws-authorizer', { env: { USER_POOL_ID: userPool.userPoolId, USER_POOL_CLIENT_ID: client.userPoolClientId } });
+    const wsConnect = fn('ws-connect');
+    const wsBroadcast = fn('ws-broadcast', { timeout: Duration.seconds(30) });
+    data.connections.grantReadWriteData(wsConnect);
+    data.connections.grantReadWriteData(wsBroadcast);
+    data.stores.grantReadData(wsBroadcast);
+    const wsApi = new apigw.WebSocketApi(this, 'RealtimeApi', {
+      connectRouteOptions: {
+        integration: new WebSocketLambdaIntegration('WsConnect', wsConnect),
+        authorizer: new WebSocketLambdaAuthorizer('WsAuthorizer', wsAuth, { identitySource: ['route.request.querystring.token'] }),
+      },
+      disconnectRouteOptions: { integration: new WebSocketLambdaIntegration('WsDisconnect', wsConnect) },
+      defaultRouteOptions: { integration: new WebSocketLambdaIntegration('WsDefault', wsConnect), returnResponse: true },
+    });
+    const wsStage = new apigw.WebSocketStage(this, 'RealtimeStage', { webSocketApi: wsApi, stageName: 'live', autoDeploy: true });
+    wsStage.grantManagementApiAccess(wsBroadcast);
+    wsBroadcast.addEnvironment('WS_ENDPOINT', wsStage.callbackUrl);
+    new events.Rule(this, 'RealtimeFanout', {
+      eventBus: bus,
+      eventPattern: { source: ['kinga.incidents', 'kinga.modules', 'kinga.transfers'] },
+      targets: [new targets.LambdaFunction(wsBroadcast, { retryAttempts: 2 })],
+    });
+    bus.grantPutEventsTo(purge);
+    new CfnOutput(this, 'RealtimeUrl', { value: wsStage.url });
 
     // ---------- Alarms ----------
     const alarm = (name: string, metric: cloudwatch.IMetric, threshold = 1) =>

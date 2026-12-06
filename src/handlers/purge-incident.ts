@@ -1,7 +1,8 @@
 import { PutCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { ScheduleKeyDeletionCommand } from '@aws-sdk/client-kms';
 import { PublishCommand } from '@aws-sdk/client-iot-data-plane';
-import { ddb, iot, kms } from '../lib/aws.js';
+import { PutEventsCommand } from '@aws-sdk/client-eventbridge';
+import { ddb, events as eventBus, iot, kms } from '../lib/aws.js';
 import { env, epochSeconds, tables } from '../lib/env.js';
 import { deletePartition, isConditionalFailure } from '../lib/ddb-util.js';
 import { deleteAllVersions, stagingPrefix } from '../lib/evidence.js';
@@ -92,6 +93,11 @@ export async function handler(input: PurgeInput) {
   );
   await deleteIncidentRecord(incidentId);
   log('info', 'incident purged', { incidentId, outcome, objects, events, fixes });
+  await eventBus.send(
+    new PutEventsCommand({
+      Entries: [{ Source: 'kinga.incidents', DetailType: 'Incident Purged', EventBusName: process.env.EVENT_BUS_NAME, Detail: JSON.stringify({ incidentId, storeId: incident.storeId, orgId: incident.orgId, outcome }) }],
+    }),
+  );
   return { incidentId, purged: true, outcome };
 }
 
