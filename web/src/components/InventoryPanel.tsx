@@ -20,7 +20,7 @@ export default function InventoryPanel({ storeId }: { storeId: string }) {
     <div className="grid">
       {can('uploadInventory') && (
         <Card className="span-5" title="Upload inventory" sub="CSV or Excel. SKU and description are required; UPC, unit price and category are optional. Items missing from a new file become inactive, never deleted.">
-          <label className="btn btn-gold" style={{ width: '100%' }}>
+          <label className="btn btn-primary" style={{ width: '100%' }}>
             <IconUpload width={18} />{busy ? 'Reading file…' : 'Choose file'}
             <input type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="sr-only" disabled={busy} onChange={async (e) => {
               const f = e.target.files?.[0]; e.target.value = '';
@@ -42,7 +42,7 @@ export default function InventoryPanel({ storeId }: { storeId: string }) {
                 <ul className="small muted" style={{ margin: 0, paddingLeft: 18 }}>{preview.rejectedRows.map((r) => <li key={r.row}>Row {r.row}: {r.reason}</li>)}</ul>
               )}
               <div className="row">
-                <button className="btn btn-gold" disabled={busy} onClick={async () => {
+                <button className="btn btn-primary" disabled={busy} onClick={async () => {
                   setBusy(true);
                   try { await api.applyUpload(storeId, preview.uploadId); setMsg({ ok: true, text: 'Inventory saved.' }); setPreview(null); refresh(); }
                   catch (err) { setMsg({ ok: false, text: (err as Error).message }); } finally { setBusy(false); }

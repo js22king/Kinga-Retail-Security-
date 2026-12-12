@@ -15,7 +15,7 @@ import { timeAgo } from '../format';
 const TABS = { fleet: 'Inventory matrix', tag: 'Pair', release: 'Release', inventory: 'Inventory list' } as const;
 type Tab = keyof typeof TABS;
 const STATUS: Record<Module['status'], { label: string; color: string }> = {
-  armed: { label: 'Armed', color: 'var(--gold)' },
+  armed: { label: 'Armed', color: 'var(--accent)' },
   tracking: { label: 'In incident', color: 'var(--critical)' },
   available: { label: 'Available', color: 'var(--good)' },
   inactive: { label: 'Offline', color: 'var(--text-muted)' },
@@ -62,7 +62,7 @@ function TagOne({ storeId, onDone }: { storeId: string; onDone: () => void }) {
       <div className="span-12">
         <Flash msg={msg} />
         <div className="row">
-          <button className="btn btn-gold" disabled={!mod || busy} onClick={async () => {
+          <button className="btn btn-primary" disabled={!mod || busy} onClick={async () => {
             setBusy(true);
             try {
               await api.assign(storeId, mod!.id, item?.sku ?? null);
@@ -109,7 +109,7 @@ function Pallet({ storeId, onDone }: { storeId: string; onDone: () => void }) {
       <div className="span-12">
         <Flash msg={msg} />
         <div className="row">
-          <button className="btn btn-gold" disabled={!item || ids.length === 0 || busy} onClick={async () => {
+          <button className="btn btn-primary" disabled={!item || ids.length === 0 || busy} onClick={async () => {
             setBusy(true);
             try {
               const r = await api.pallet(storeId, item!.sku, ids);
@@ -196,7 +196,7 @@ export default function Modules() {
                   {fleet.map((m) => (
                     <tr key={m.id}>
                       <td className="mono"><strong>{m.id}</strong></td>
-                      <td>{m.tier === 'premium' ? <span className="chip chip-gold">Premium</span> : <span className="chip">Standard</span>}</td>
+                      <td>{m.tier === 'premium' ? <span className="chip chip-accent">Premium</span> : <span className="chip">Standard</span>}</td>
                       <td><StatusChip {...STATUS[m.status]} /></td>
                       <td>{m.assignment ? <>{m.assignment.description}<div className="small muted mono">{m.assignment.sku}</div></> : <span className="muted">—</span>}</td>
                       <td className="muted">{m.zone}</td>

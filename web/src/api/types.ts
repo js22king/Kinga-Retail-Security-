@@ -242,3 +242,20 @@ export interface NotificationPrefs {
   batteryAlerts: boolean;
   dailyDigest: boolean;
 }
+
+/**
+ * Store camera (provisional: GET /stores/{storeId}/cameras is not in docs/api.md yet).
+ * Cameras stay dormant (recording to the edge NVR only) until an incident opens in
+ * their zone; then the edge box streams them and the API returns an HLS URL.
+ */
+export interface Camera {
+  id: string;
+  name: string;
+  storeId: string;
+  storeName: string;
+  zone: string;
+  status: 'dormant' | 'live' | 'offline';
+  incidentId?: string;
+  hlsUrl?: string;
+}
+export interface CameraList { cameras: Camera[]; available: boolean }

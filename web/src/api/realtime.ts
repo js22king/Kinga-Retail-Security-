@@ -16,6 +16,15 @@ export interface AlertEvent { incident: Incident; reason: 'new' | 'escalated' }
 export interface Notice { type: string; text: string; storeId?: string; at: string }
 export type LiveStatus = 'live' | 'polling' | 'reconnecting';
 
+/* Last known link status, shared so the dashboard's status strip can show it without opening a second socket. */
+let currentStatus: LiveStatus = 'polling';
+const statusListeners = new Set<() => void>();
+export const liveStatus = {
+  get: () => currentStatus,
+  subscribe: (fn: () => void) => { statusListeners.add(fn); return () => { statusListeners.delete(fn); }; },
+};
+function publishStatus(s: LiveStatus) { currentStatus = s; statusListeners.forEach((fn) => fn()); }
+
 interface PushMessage { type: string; source: string; at: string; detail?: Record<string, unknown> }
 
 function noticeText(m: PushMessage): string {
@@ -95,7 +104,7 @@ export function subscribeIncidents(
     if (sid && !storeIds.includes(sid)) return;
     if (m.source === 'kinga.incidents') tick();
     else onNotice?.({ type: m.type, text: noticeText(m), storeId: sid, at: m.at });
-  }, (s) => { live = s === 'live'; onStatus?.(s); });
+  }, (s) => { live = s === 'live'; publishStatus(s); onStatus?.(s); });
 
   const wake = () => { if (!document.hidden) tick(); };
   document.addEventListener('visibilitychange', wake);
