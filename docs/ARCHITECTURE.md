@@ -1,6 +1,6 @@
 # Kinga Retail Security: architecture
 
-This page has three parts: the product summary (Josh King's own text), the decisions the code implements, and a map from each part of the summary to the code. The full design, including the parts not built yet (video analytics, watchlist, police bundle), is the **Silent Retail Alarm: System Architecture** doc in the project.
+This page has three parts: the product summary (Josh King's own text), the decisions the code implements, and a map from each part of the summary to the code. The full design, including the parts not built yet (video analytics, police bundle), is the **Silent Retail Alarm: System Architecture** doc in the project.
 
 ## Product summary
 
@@ -25,7 +25,7 @@ This page has three parts: the product summary (Josh King's own text), the decis
 - **A human operator confirms Stolen.** A tamper or unauthorized exit opens a *temporary* incident. Only a user in the `monitor` role can press Stolen, which commits the evidence bundle. A false alarm, no theft, or an expired decision window purges everything and leaves a tombstone with no media. (Confirmed by Josh on 2026-12-06.)
 - **Dormant until triggered.** Nothing tracks a shopper. An incident opens only on a tamper, an armed module leaving range without being released, a perimeter breach, a geofence exit, or a module going silent.
 - **Silent.** No step triggers sirens, strobes or announcements. Alerts go to monitors and staff devices over EventBridge.
-- **Watchlist checks only the confirmed incident subject**, never every shopper (later slice, separate account).
+- **No facial recognition and no watchlists** (privacy decision, 2026-12-12). A subject is followed by appearance and movement within one incident only. This replaces the watchlist in the summary above.
 - **Gateways keep a cellular backup** so cutting the store network cannot silence alerts.
 - **The Standard tier covers the parking lot wherever gateways reach.**
 - **Rolling video buffer, 7 days.** The on-site buffer keeps general footage, non-indexed, and overwrites it after `videoBufferDays` (default 7, per store). Nothing leaves the store unless an incident needs it.
@@ -41,7 +41,7 @@ Platform (Kinga) ──▶ Organization (retailer) ──▶ Store ──▶ mod
 - Every store belongs to exactly one organization. Store ids are global because they appear in MQTT topics (`stores/{storeId}/...`) and IoT policies.
 - Every user belongs to one organization (`custom:orgId` in Cognito), except platform admins.
 - Central admins (`org_admin`) create stores, set per-store settings and grant access for every store in their organization from one API.
-- Per-store settings carry the legal choices: face mode (off, capture, match), watchlist, plate reads, decision window, evidence retention, customer alerts, monitor acknowledgement timeout. Defaults depend on the store's state; for example face matching and the watchlist cannot be turned on in Illinois.
+- Per-store settings carry the legal choices: face mode (off or capture; never matched), plate reads, decision window, evidence retention, customer alerts, monitor acknowledgement timeout. Defaults depend on the store's state; face capture is off by default in Illinois and other review-required states.
 
 See [multi-store-rbac.md](multi-store-rbac.md) for roles and permissions.
 
@@ -94,7 +94,6 @@ Module ──BLE──▶ Gateway ──Wi-Fi/LTE──▶ AWS IoT Core
 | Item | Plan |
 |---|---|
 | AI video (identify, track, backtrack, plates) | Edge box with ring buffer, Kinesis Video Streams on demand, re-ID model |
-| Watchlist | Separate AWS account, Rekognition collection, two-person enrollment |
 | Police ZIP bundle with index page | CAD export is built; the ZIP and its index page come with the video pipeline |
 | Edge box and 7-day buffer | The setting exists; the edge box that enforces it and reports buffer health is not built |
 | EIDO schema validation | The CAD JSON follows EIDO's structure but is not validated against NENA's schema; check with each agency's CAD vendor |
