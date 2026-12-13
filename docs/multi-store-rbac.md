@@ -36,7 +36,7 @@ The permission table is `GRANTS` in `src/domain/rbac.ts`. Only `monitor` can pre
 | `GET /orgs/{orgId}/stores` | anyone with store:read (filtered to their scope) |
 | `POST /orgs/{orgId}/stores` | org_admin |
 | `GET /stores/{storeId}`, `PATCH /stores/{storeId}` | read: store roles; update: org_admin |
-| `POST /orgs/{orgId}/users` | org_admin (invites by email, no roles until granted) |
+| `POST /orgs/{orgId}/users` | org_admin: `{ email, username? }`. Username defaults to the part before @; users sign in with either. No roles until granted |
 | `GET /orgs/{orgId}/users/{username}` | org_admin |
 | `PUT /orgs/{orgId}/users/{username}/access` | org_admin: `{ roles, stores }` |
 | `GET /orgs/{orgId}/analytics/users` | org_admin: permission audit |
