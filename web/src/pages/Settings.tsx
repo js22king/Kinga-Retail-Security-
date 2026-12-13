@@ -36,7 +36,7 @@ function Notifications() {
           </select>
         </label>
         <div className="row" style={{ marginTop: 16 }}>
-          <button className="btn btn-gold" onClick={async () => { await api.savePrefs(data); setSaved(true); }}>Save</button>
+          <button className="btn btn-primary" onClick={async () => { await api.savePrefs(data); setSaved(true); }}>Save</button>
           {saved && <span className="small" style={{ color: 'var(--good)' }}>✓ Saved</span>}
         </div>
       </div>
@@ -102,7 +102,7 @@ function Users() {
             <div className="span-2"><Toggle label="Active" value={edit.active} onChange={(v) => setEdit({ ...edit, active: v })} /></div>
           </div>
           <div className="row" style={{ marginTop: 14 }}>
-            <button className="btn btn-gold" onClick={async () => { await api.saveUser(edit); setEdit(null); setMsg('Access updated.'); audit.refresh(); }}>Save access</button>
+            <button className="btn btn-primary" onClick={async () => { await api.saveUser(edit); setEdit(null); setMsg('Access updated.'); audit.refresh(); }}>Save access</button>
             <button className="btn btn-ghost" onClick={() => setEdit(null)}>Cancel</button>
           </div>
         </Card>
@@ -134,7 +134,7 @@ function StoreSettingsForm({ store, readOnly }: { store: Store; readOnly: boolea
       </div>
       {!readOnly && (
         <div className="row" style={{ marginTop: 14 }}>
-          <button className="btn btn-gold" onClick={async () => {
+          <button className="btn btn-primary" onClick={async () => {
             try { setData(await api.saveStoreSettings(store.id, data)); setSaved('✓ Saved'); } catch (e) { setSaved((e as Error).message); }
           }}>Save store settings</button>
           {saved && <span className="small">{saved}</span>}
@@ -161,7 +161,7 @@ function Hierarchy() {
             <div className="stat-label" style={{ marginBottom: 6 }}>{r} region</div>
             <div className="list">
               {visible.filter((s) => s.region === r).map((s) => (
-                <button key={s.id} className="list-item" style={{ font: 'inherit', color: 'inherit', textAlign: 'left', cursor: 'pointer', borderColor: current?.id === s.id ? 'var(--gold)' : undefined }} onClick={() => setSel(s.id)}>
+                <button key={s.id} className="list-item" style={{ font: 'inherit', color: 'inherit', textAlign: 'left', cursor: 'pointer', borderColor: current?.id === s.id ? 'var(--accent)' : undefined }} onClick={() => setSel(s.id)}>
                   <span style={{ flex: 1 }}><strong>{s.name}</strong><div className="small muted">{s.address}</div></span>
                   <span className="chip">{s.modules} modules</span>
                 </button>

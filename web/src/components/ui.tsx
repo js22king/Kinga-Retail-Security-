@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import type { Severity } from '../api/types';
 import { SEVERITY, batteryStatus, lifeLeft, signalStatus } from '../format';
 
@@ -17,7 +17,11 @@ export function Card({ title, sub, action, children, className = '' }: { title?:
 }
 
 export function StatusChip({ color, icon, label }: { color: string; icon?: string; label: string }) {
-  return <span className="chip">{icon ? <span aria-hidden style={{ color }}>{icon}</span> : <span className="dot" style={{ background: color }} aria-hidden />}{label}</span>;
+  return (
+    <span className="chip" style={{ '--chip-c': color } as CSSProperties}>
+      {icon ? <span aria-hidden style={{ color }}>{icon}</span> : <span className="dot" style={{ background: color }} aria-hidden />}{label}
+    </span>
+  );
 }
 
 export const SeverityChip = ({ s }: { s: Severity }) => <StatusChip color={SEVERITY[s].color} icon={SEVERITY[s].icon} label={SEVERITY[s].label} />;
