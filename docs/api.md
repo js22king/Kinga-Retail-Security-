@@ -112,6 +112,21 @@ All accept `?storeId=` to narrow to one store; otherwise they cover every store 
 
 Severity: `critical` = Stolen; `high` = Premium module off-site or 3+ modules; `medium` = single tamper or breach; `low` = silent module with a dead battery.
 
+## Camera wall
+
+| Route | Body | Returns |
+|---|---|---|
+| `PUT /stores/{storeId}/cameras/{cameraId}` | `{ name, zone?, streamName?, enabled? }` (store:update) | the camera |
+| `GET /stores/{storeId}/cameras` | (store:read) | `{ cameras: [{ cameraId, name, zone, status: dormant\|live\|offline, incidentId?, hlsUrl?, expiresAt? }] }` |
+
+`streamName` is the Kinesis Video Streams stream the store's edge box writes to, and must start with `kinga-`.
+
+Cameras are **dormant** by default, and no video URL exists for them. A camera turns **live** only while an OPEN or TRACKING incident involves it: either one of the incident's modules lists it in `cameraIds`, or the camera's `zone` matches the incident's zone.
+
+For callers with `incident:read`, a live camera carries `hlsUrl`, a Kinesis Video `GetHLSStreamingSessionURL` session in LIVE mode. It expires after 5 minutes (`expiresAt`), so refetch the list to renew. Other roles see the status and `incidentId` but no URL.
+
+A camera is **offline** when it is disabled, has no stream, or its stream has no recent media. Every issued URL is recorded in the incident's chain of custody (`live_view_issued`). When the incident is purged, closed or confirmed, its cameras go back to dormant.
+
 ## Realtime push (WebSocket)
 
 Connect to the `RealtimeUrl` stack output with the Cognito **ID token** as a query parameter (browsers cannot set headers on a WebSocket):
