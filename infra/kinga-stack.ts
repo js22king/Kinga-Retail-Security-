@@ -307,7 +307,9 @@ export class KingaStack extends Stack {
     // ---------- Users and roles ----------
     const userPool = new cognito.UserPool(this, 'Users', {
       selfSignUpEnabled: false,
-      signInAliases: { email: true },
+      // Sign in with a username (e.g. jking) or the account's email address.
+      signInAliases: { username: true, email: true },
+      signInCaseSensitive: false,
       mfa: cognito.Mfa.REQUIRED,
       mfaSecondFactor: { otp: true, sms: false },
       passwordPolicy: { minLength: 12, requireSymbols: true },
