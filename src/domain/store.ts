@@ -1,10 +1,13 @@
 /**
- * Stores and per-store settings. Settings that carry legal weight (face mode, watchlist,
- * plate reads) are set per store by the retailer's central admin, with safe defaults
+ * Stores and per-store settings. Settings that carry legal weight (face capture, plate reads) are set per store by the retailer's central admin, with safe defaults
  * derived from the store's state.
  */
 
-export type FaceMode = 'off' | 'capture' | 'match';
+/**
+ * Privacy stance (Josh King, 2026-12-12): no facial recognition and no watchlists. Faces can appear
+ * in incident footage ("capture"), but nothing is ever matched against a face template or a list.
+ */
+export type FaceMode = 'off' | 'capture';
 
 export interface Organization {
   orgId: string;
@@ -14,9 +17,8 @@ export interface Organization {
 }
 
 export interface StoreSettings {
-  /** off: appearance re-ID only; capture: face crops as images; match: Rekognition template within one incident. */
+  /** off: appearance re-ID only; capture: face crops kept as images in a Stolen evidence bundle, never matched. */
   faceMode: FaceMode;
-  watchlistEnabled: boolean;
   plateReadsEnabled: boolean;
   /** Undecided incidents auto-purge after this many hours. */
   decisionWindowHours: number;
@@ -69,7 +71,6 @@ export function defaultSettings(region: string): StoreSettings {
   const r = region.toUpperCase();
   return {
     faceMode: FACE_TEMPLATES_BLOCKED.has(r) || FACE_REVIEW_REQUIRED.has(r) ? 'off' : 'capture',
-    watchlistEnabled: false,
     plateReadsEnabled: false,
     decisionWindowHours: 24,
     evidenceRetentionDays: 365,
@@ -86,18 +87,12 @@ export class SettingsError extends Error {
 
 /** Validates a settings patch against the store's legal constraints. */
 export function applySettingsPatch(store: Pick<StoreRecord, 'region' | 'format' | 'settings'>, patch: Partial<StoreSettings>): StoreSettings {
-  const next = { ...store.settings, ...patch };
-  const region = store.region.toUpperCase();
-  if (!['off', 'capture', 'match'].includes(next.faceMode)) throw new SettingsError('faceMode must be off, capture or match');
-  if (FACE_TEMPLATES_BLOCKED.has(region) && next.faceMode === 'match') {
-    throw new SettingsError(`face matching cannot be enabled in ${region}`);
-  }
-  if (FACE_TEMPLATES_BLOCKED.has(region) && next.watchlistEnabled) {
-    throw new SettingsError(`the watchlist cannot be enabled in ${region}`);
-  }
-  if (next.watchlistEnabled && next.faceMode !== 'match') {
-    throw new SettingsError('the watchlist needs faceMode "match"');
-  }
+  const legacy = patch as Partial<StoreSettings> & { watchlistEnabled?: unknown };
+  if (legacy.watchlistEnabled === true) throw new SettingsError('watchlists are not part of Kinga (privacy stance)');
+  const next = { ...store.settings, ...patch } as StoreSettings & { watchlistEnabled?: unknown };
+  delete next.watchlistEnabled;
+  if ((next.faceMode as string) === 'match') throw new SettingsError('facial recognition is not part of Kinga (privacy stance)');
+  if (!['off', 'capture'].includes(next.faceMode)) throw new SettingsError('faceMode must be off or capture');
   if (next.customerAlertsEnabled && store.format !== 'large') {
     throw new SettingsError('customer alerts are only for large-format stores');
   }
@@ -124,7 +119,7 @@ export function applySettingsPatch(store: Pick<StoreRecord, 'region' | 'format' 
     if (url.protocol !== 'https:') throw new SettingsError('cadEndpointUrl must use https');
     if (!next.cadSecretArn?.startsWith('arn:aws:secretsmanager:')) throw new SettingsError('cadEndpointUrl needs cadSecretArn (a Secrets Manager ARN)');
   }
-  for (const k of ['watchlistEnabled', 'plateReadsEnabled', 'customerAlertsEnabled'] as const) {
+  for (const k of ['plateReadsEnabled', 'customerAlertsEnabled'] as const) {
     if (typeof next[k] !== 'boolean') throw new SettingsError(`${k} must be true or false`);
   }
   return next;
