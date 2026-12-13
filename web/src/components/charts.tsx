@@ -67,7 +67,7 @@ export function LineChart({ points, label, format = (v) => `${v}%`, detail }: {
     <div style={{ position: 'relative' }}>
       <svg ref={ref} className="chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={label} onMouseMove={onMove} onMouseLeave={() => setHi(null)}>
         <defs>
-          <linearGradient id="goldFill" x1="0" x2="0" y1="0" y2="1">
+          <linearGradient id="seriesFill" x1="0" x2="0" y1="0" y2="1">
             <stop offset="0" stopColor="var(--series-1)" stopOpacity="0.28" />
             <stop offset="1" stopColor="var(--series-1)" stopOpacity="0" />
           </linearGradient>
@@ -81,7 +81,7 @@ export function LineChart({ points, label, format = (v) => `${v}%`, detail }: {
         {[0, Math.floor(last / 2), last].map((i) => (
           <text key={i} x={x(i)} y={H - 6} textAnchor={i === 0 ? 'start' : i === last ? 'end' : 'middle'}>{points[i]?.x}</text>
         ))}
-        <path d={area} fill="url(#goldFill)" />
+        <path d={area} fill="url(#seriesFill)" />
         <path d={path} fill="none" stroke="var(--series-1)" strokeWidth={2} strokeLinejoin="round" />
         {/* direct label on the latest point */}
         <circle cx={x(last)} cy={y(points[last].y)} r={4} fill="var(--series-1)" stroke="var(--surface-1)" strokeWidth={2} />

@@ -12,7 +12,7 @@ const KIND: Record<FeedEvent['kind'], { icon: string; color: string }> = {
   heartbeat_lost: { icon: '▲', color: 'var(--serious)' },
   battery_low: { icon: '●', color: 'var(--warning)' },
   gateway: { icon: '●', color: 'var(--text-secondary)' },
-  armed: { icon: '○', color: 'var(--gold)' },
+  armed: { icon: '○', color: 'var(--accent)' },
   released: { icon: '○', color: 'var(--good)' },
   decision: { icon: '✓', color: 'var(--good)' },
 };
