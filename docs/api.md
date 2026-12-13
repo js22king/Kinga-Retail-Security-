@@ -131,6 +131,7 @@ The connection is refused without a valid token. Every message is JSON:
 | `kinga.incidents` | Incident Opened, Subject Confirmed, Incident Stolen, Incident Recovered, Incident Closed, Incident Purged | `incident:read` |
 | `kinga.modules` | Battery Low | `module:read` |
 | `kinga.transfers` | Transfer Overdue, Transfer Module Misrouted | `store:read` |
+| `kinga.gateways` | Gateway Offline | `store:read` |
 
 A client receives an event only if it is in the same organization and its store scope covers the event's `storeId` (or either store of a transfer). `detail` is the same media-free payload as the event bus, so treat each message as a signal and refetch the record over HTTP. Send `{"action":"ping"}` to keep the socket alive (reply: `{"type":"pong"}`). API Gateway closes connections after 2 hours or when the token expires, so reconnect with a fresh token on close.
 
@@ -146,3 +147,28 @@ A client receives an event only if it is in the same organization and its store 
 | `stores/{storeId}/modules/{moduleId}/command` (cloud to module) | `{ cmd: "stop_tracking", at }` | |
 
 Signature: Ed25519 over the payload without `signature`, serialized as JSON with keys sorted recursively and no whitespace (`canonicalize` in `src/domain/signature.ts`). Messages older than 1 hour, more than 5 minutes in the future, or with a repeated `(moduleId, seq)` are dropped.
+
+### Gateway offline detection (MQTT Last Will)
+
+Each gateway sets an MQTT **Last Will and Testament** when it connects, so AWS IoT Core announces an unexpected drop at once. This covers a power cut, jamming, or losing both Wi-Fi and cellular. Without it, the alert waits for the 5-minute silence check.
+
+| Setting | Value |
+|---|---|
+| Will topic | `stores/{storeId}/gateways/{gatewayId}/status` (its own status topic, already allowed by its IoT policy) |
+| Will payload | `{"state":"offline"}` |
+| Will retain | `true` |
+| Will QoS | 1 |
+| Keep-alive | 30 s. IoT Core fires the will after about 1.5 × keep-alive with no traffic |
+
+On every (re)connect the gateway publishes `{"state":"online"}` to the same topic with **retain = true**, which replaces the retained offline message. Its regular per-minute status messages should also carry `"state":"online"`.
+
+The topic is per gateway rather than a shared `devices/status`. That way the topic says which gateway dropped, each gateway keeps its own retained state, and no device can publish an "offline" for another.
+
+IoT rule `GatewayOfflineRule`: `SELECT *, topic() AS topic FROM 'stores/+/gateways/+/status' WHERE state = 'offline'` → `gateway-offline` Lambda, which:
+
+1. marks the gateway offline (`offlineAt`), unless a status already arrived after the drop;
+2. posts to the store feed and publishes `Gateway Offline` (`{ gatewayId, storeId, label, zone, onlineGateways, storeUnmonitored, armedModules }`), which reaches dashboards over the realtime WebSocket;
+3. if it was the **last** online gateway in the store and modules are armed, opens an incident (`gateway_offline`), because nothing is watching those modules. A monitor then confirms it or marks it a false alarm, like any other incident.
+
+`GatewayStatusRule` skips will messages (`WHERE isUndefined(state) OR state <> 'offline'`). The next normal status clears the offline flag and posts "back online". The will does **not** fire on a clean `DISCONNECT`, such as a planned reboot or firmware update. Those still show offline after 5 minutes of silence.
+

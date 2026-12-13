@@ -25,7 +25,8 @@ interface GatewayStatusPayload {
 }
 
 /**
- * ingest-gateway-status. IoT rule `SELECT *, topic() AS topic FROM 'stores/+/gateways/+/status'`,
+ * ingest-gateway-status. IoT rule `SELECT *, topic() AS topic FROM 'stores/+/gateways/+/status'
+ * WHERE isUndefined(state) OR state <> 'offline'` (Last Will messages go to gateway-offline),
  * published by each gateway every minute. Gateways authenticate with their own X.509 cert and the
  * IoT policy pins them to their own topic, so there is no payload signature here.
  */
@@ -74,7 +75,7 @@ export async function handler(event: GatewayStatusPayload) {
     heard.map((m) => ({ PutRequest: { Item: { moduleId: m.moduleId, gatewayId: topic.sourceId, storeId: topic.storeId, rssi: m.rssi, at: now, expiresAt: epochSeconds(now + 15 * 60_000) } } })),
   );
 
-  if (prev?.lastSeenAt && now - prev.lastSeenAt > 5 * 60_000) {
+  if (prev?.lastSeenAt && (now - prev.lastSeenAt > 5 * 60_000 || (prev.offlineAt ?? 0) >= prev.lastSeenAt)) {
     await pushFeed(topic.storeId, 'gateway', `Gateway ${prev.label ?? topic.sourceId} back online`, { gatewayId: topic.sourceId }, now);
   }
   if (loss !== undefined && loss >= 20) {
