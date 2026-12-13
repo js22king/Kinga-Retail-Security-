@@ -107,6 +107,7 @@ export class KingaStack extends Stack {
     const ingestHeartbeat = fn('ingest-heartbeat');
     const ingestLocation = fn('ingest-location');
     const ingestGateway = fn('ingest-gateway-status');
+    const gatewayOffline = fn('gateway-offline');
     const watchdog = fn('heartbeat-watchdog', { timeout: Duration.seconds(55) });
     const batteryEstimate = fn('battery-estimate', { timeout: Duration.minutes(15), memorySize: 1024 });
 
@@ -133,7 +134,7 @@ export class KingaStack extends Stack {
 
     // ---------- Permissions (least privilege per function) ----------
     const t = data;
-    const openers = [ingestAlert, ingestLocation, watchdog];
+    const openers = [ingestAlert, ingestLocation, watchdog, gatewayOffline];
     for (const f of openers) {
       for (const tbl of [t.devices, t.incidents, t.incidentEvents, t.locks, t.stores, t.assignments, t.inventory]) tbl.grantReadWriteData(f);
     }
@@ -142,6 +143,8 @@ export class KingaStack extends Stack {
     t.locks.grantReadWriteData(ingestHeartbeat);
     t.breadcrumbs.grantWriteData(ingestLocation);
     t.gateways.grantReadWriteData(ingestGateway);
+    t.gateways.grantReadWriteData(gatewayOffline);
+    bus.grantPutEventsTo(gatewayOffline);
     t.devices.grantReadWriteData(batteryEstimate);
     t.batteryHistory.grantReadData(batteryEstimate);
     t.stores.grantReadData(batteryEstimate);
@@ -160,7 +163,7 @@ export class KingaStack extends Stack {
     t.auditLog.grantReadData(auditApi);
     t.auditHeads.grantReadData(auditAnchor);
     // Live feed writers.
-    for (const f of [ingestAlert, ingestLocation, ingestHeartbeat, ingestGateway, watchdog]) t.storeFeed.grantWriteData(f);
+    for (const f of [ingestAlert, ingestLocation, ingestHeartbeat, ingestGateway, gatewayOffline, watchdog]) t.storeFeed.grantWriteData(f);
     for (const f of [purge, commit]) {
       t.incidentEvents.grantReadWriteData(f);
       t.breadcrumbs.grantReadWriteData(f);
@@ -249,8 +252,9 @@ export class KingaStack extends Stack {
     stateMachine.grantStartExecution(ingestAlert);
     stateMachine.grantStartExecution(ingestLocation);
     stateMachine.grantStartExecution(watchdog);
+    stateMachine.grantStartExecution(gatewayOffline);
     stateMachine.grantTaskResponse(incidentsApi);
-    for (const f of [ingestAlert, ingestLocation, watchdog]) f.addEnvironment('INCIDENT_STATE_MACHINE_ARN', stateMachine.stateMachineArn);
+    for (const f of [ingestAlert, ingestLocation, watchdog, gatewayOffline]) f.addEnvironment('INCIDENT_STATE_MACHINE_ARN', stateMachine.stateMachineArn);
 
     // ---------- IoT Core rules ----------
     const deliveryRole = new iam.Role(this, 'FirehoseRole', { assumedBy: new iam.ServicePrincipal('firehose.amazonaws.com') });
@@ -291,7 +295,10 @@ export class KingaStack extends Stack {
     rule('AlertRule', "SELECT *, topic() AS topic FROM 'stores/+/+/+/alert'", ingestAlert, true);
     rule('HeartbeatRule', "SELECT *, topic() AS topic FROM 'stores/+/modules/+/heartbeat'", ingestHeartbeat, true);
     rule('LocationRule', "SELECT *, topic() AS topic FROM 'stores/+/modules/+/location'", ingestLocation, true);
-    rule('GatewayStatusRule', "SELECT *, topic() AS topic FROM 'stores/+/gateways/+/status'", ingestGateway, false);
+    rule('GatewayStatusRule', "SELECT *, topic() AS topic FROM 'stores/+/gateways/+/status' WHERE isUndefined(state) OR state <> 'offline'", ingestGateway, false);
+    // MQTT Last Will: gateways register {"state":"offline"} (retained) on their status topic, so a
+    // dropped connection alerts immediately instead of after the 5-minute silence check.
+    rule('GatewayOfflineRule', "SELECT *, topic() AS topic FROM 'stores/+/gateways/+/status' WHERE state = 'offline'", gatewayOffline, true);
 
     // Geofence exits from Amazon Location Service (default bus) feed the same ingest Lambda.
     new events.Rule(this, 'GeofenceExit', {
@@ -391,7 +398,7 @@ export class KingaStack extends Stack {
     wsBroadcast.addEnvironment('WS_ENDPOINT', wsStage.callbackUrl);
     new events.Rule(this, 'RealtimeFanout', {
       eventBus: bus,
-      eventPattern: { source: ['kinga.incidents', 'kinga.modules', 'kinga.transfers'] },
+      eventPattern: { source: ['kinga.incidents', 'kinga.modules', 'kinga.transfers', 'kinga.gateways'] },
       targets: [new targets.LambdaFunction(wsBroadcast, { retryAttempts: 2 })],
     });
     bus.grantPutEventsTo(purge);
@@ -402,6 +409,7 @@ export class KingaStack extends Stack {
       new cloudwatch.Alarm(this, name, { metric, threshold, evaluationPeriods: 1, treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING }).addAlarmAction(new cwActions.SnsAction(onCall));
     alarm('IotRuleDlqDepth', ruleDlq.metricApproximateNumberOfMessagesVisible({ period: Duration.minutes(1) }));
     alarm('IngestAlertErrors', ingestAlert.metricErrors({ period: Duration.minutes(1) }));
+    alarm('GatewayOfflineErrors', gatewayOffline.metricErrors({ period: Duration.minutes(1) }));
     alarm('PurgeFailures', purge.metricErrors({ period: Duration.minutes(5) }));
     alarm('CommitFailures', commit.metricErrors({ period: Duration.minutes(5) }));
     alarm('CadExportFailures', cadExport.metricErrors({ period: Duration.minutes(5) }));
