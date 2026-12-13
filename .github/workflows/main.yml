@@ -1,35 +1,79 @@
 name: Deploy Backend
 
+# Pull requests: typecheck, test and synthesize the CDK app (no AWS access needed).
+# Pushes to main: the same checks, then `cdk deploy` of the Kinga-<stage> stack.
+#
+# Needs in GitHub (Settings > Secrets and variables > Actions):
+#   secrets.AWS_ACCESS_KEY_ID, secrets.AWS_SECRET_ACCESS_KEY  - an IAM user that can deploy CDK stacks
+#   vars.AWS_REGION   (optional, default us-east-2)
+#   vars.KINGA_STAGE  (optional, default dev)
+
 on:
   push:
-    branches:
-      - main
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || 'us-east-2' }}
+  KINGA_STAGE: ${{ vars.KINGA_STAGE || 'dev' }}
 
 jobs:
-  deploy:
+  check:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v3
-      - name: Setup Node.js
-        uses: actions/setup-node@v3
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: npm
       - name: Install dependencies
         run: npm ci
-      - name: Build
+      - name: Typecheck and build
         run: npm run build
-      - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@v2
+      - name: Test
+        run: npm test
+      - name: Synthesize
+        env:
+          CDK_DEFAULT_ACCOUNT: '123456789012'
+          CDK_DEFAULT_REGION: ${{ env.AWS_REGION }}
+        run: npx cdk synth --quiet -c stage=${{ env.KINGA_STAGE }}
+
+  deploy:
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: us-east-1
-      - name: Deploy to AWS
-        uses: aws-actions/amazon-ecs-deploy-task-definition@v1
-        with:
-          task-definition: task-definition.json
-          service: your-service-name
-          cluster: your-cluster-name
-          wait-for-service-stability: true
-
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Resolve account
+        run: echo "CDK_DEFAULT_ACCOUNT=$(aws sts get-caller-identity --query Account --output text)" >> "$GITHUB_ENV"
+      - name: Bootstrap CDK (no-op once done)
+        env:
+          CDK_DEFAULT_REGION: ${{ env.AWS_REGION }}
+        run: npx cdk bootstrap "aws://${CDK_DEFAULT_ACCOUNT}/${AWS_REGION}"
+      - name: Deploy
+        env:
+          CDK_DEFAULT_REGION: ${{ env.AWS_REGION }}
+        run: npx cdk deploy "Kinga-${KINGA_STAGE}" -c stage=${KINGA_STAGE} --require-approval never --outputs-file cdk-outputs.json
+      - name: Stack outputs
+        run: cat cdk-outputs.json >> "$GITHUB_STEP_SUMMARY"
