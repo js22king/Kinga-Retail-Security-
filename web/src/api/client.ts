@@ -284,13 +284,13 @@ export const api = {
   },
 
   /* ---- Routes from the backend's second PR (store map, feed, CAD, custody). ---- */
-  /** Provisional GET /stores/{id}/cameras. Until the backend ships it, a 404 reports the feed as unavailable. */
+  /** GET /stores/{id}/cameras (backend PR 9). A 404 (route not deployed yet) reports the feed as unavailable. */
   cameras: async (storeIds: string[]): Promise<CameraList> => {
     if (usingMock) return mock.cameras();
     try {
       const cameras = await acrossStores<Camera>(storeIds, (s) => `/stores/${enc(s)}/cameras`, (b, s) => (b.cameras ?? []).map((c: any) => ({
         id: c.cameraId ?? c.id, name: c.name ?? c.cameraId, storeId: s, storeName: store(s), zone: c.zone ?? '',
-        status: c.status === 'live' || c.status === 'offline' ? c.status : 'dormant', incidentId: c.incidentId, hlsUrl: c.hlsUrl,
+        status: c.status === 'live' || c.status === 'offline' ? c.status : 'dormant', incidentId: c.incidentId, hlsUrl: c.hlsUrl, expiresAt: iso(c.expiresAt),
       })));
       return { cameras, available: true };
     } catch (e) {

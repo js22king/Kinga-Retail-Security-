@@ -117,7 +117,7 @@ function HlsVideo({ url, label }: { url: string; label: string }) {
     }
     return () => destroy();
   }, [url]);
-  if (failed) return <div className="cam-dormant">Stream unavailable. Retrying when the camera list refreshes.</div>;
+  if (failed) return <div className="cam-dormant">Stream unavailable. Retrying when the session renews.</div>;
   return <video ref={ref} muted autoPlay playsInline aria-label={label} />;
 }
 
@@ -154,22 +154,39 @@ function SimulatedFeed({ seed, label }: { seed: number; label: string }) {
   return <canvas ref={ref} role="img" aria-label={`${label} (simulated demo feed)`} />;
 }
 
+/**
+ * Every camera-list refetch returns a fresh KVS session URL. Keep playing the current one
+ * and switch only when it is within a minute of expiring, so the video doesn't restart.
+ */
+function useStableStream(cam: Camera): string | undefined {
+  const [cur, setCur] = useState<{ url: string; exp?: number } | undefined>();
+  const exp = cam.expiresAt ? Date.parse(cam.expiresAt) : undefined;
+  useEffect(() => {
+    if (!cam.hlsUrl) { setCur(undefined); return; }
+    setCur((c) => (!c || (c.exp !== undefined && c.exp - Date.now() < 60_000) ? { url: cam.hlsUrl!, exp } : c));
+  }, [cam.hlsUrl, exp]);
+  return cur?.url;
+}
+
 function CameraTile({ cam, index, focused, onFocus, time }: { cam: Camera; index: number; focused: boolean; onFocus: () => void; time: string }) {
   const live = cam.status === 'live';
+  const url = useStableStream(cam);
   return (
     <figure className="cam-tile" style={{ margin: 0 }}>
       <div className="cam" data-live={live} data-status={cam.status}>
-        {live ? (cam.hlsUrl ? <HlsVideo url={cam.hlsUrl} label={cam.name} /> : <SimulatedFeed seed={index} label={cam.name} />)
+        {live ? (url ? <HlsVideo key={url} url={url} label={cam.name} />
+            : usingMock ? <SimulatedFeed seed={index} label={cam.name} />
+            : <div className="cam-dormant"><span><strong>● Live</strong><br />{cam.hlsUrl ? 'Connecting…' : 'Your role can see alerts but not video.'}</span></div>)
           : cam.status === 'offline' ? <div className="cam-dormant cam-offline"><span><strong>✕ Offline</strong><br />No signal from camera</span></div>
           : <div className="cam-dormant"><span><strong>Standby</strong><br />Recording to edge NVR. Streams when an incident opens here.</span></div>}
         <div className="cam-overlay">
           <div className="top">
             <span className="cam-tag">{cam.id}</span>
-            {live ? <span className="cam-tag rec" style={{ flex: 'none' }}>● Live{!cam.hlsUrl ? ' · Sim' : ''}</span> : <span className="cam-tag">{cam.status === 'offline' ? 'Offline' : 'Standby'}</span>}
+            {live ? <span className="cam-tag rec" style={{ flex: 'none' }}>● Live{usingMock ? ' · Sim' : !cam.hlsUrl ? ' · No access' : ''}</span> : <span className="cam-tag">{cam.status === 'offline' ? 'Offline' : 'Standby'}</span>}
           </div>
           <div className="bottom"><span /><span className="cam-tag mono">{time}</span></div>
         </div>
-        {live && <button className="cam-hit" onClick={onFocus} aria-label={focused ? `Back to all cameras` : `Enlarge ${cam.name}`} />}
+        {live && (url || usingMock) && <button className="cam-hit" onClick={onFocus} aria-label={focused ? `Back to all cameras` : `Enlarge ${cam.name}`} />}
       </div>
       <figcaption className="cam-cap">
         <span className="cam-name">{cam.zone}</span>
@@ -215,7 +232,7 @@ export function CameraWall({ data }: { data: CameraList | null }) {
           <CameraTile key={c.id} cam={c} index={sorted.indexOf(c)} time={time} focused={!!focused} onFocus={() => setFocus(focused ? null : c.id)} />
         ))}
       </div>
-      {live.some((c) => !c.hlsUrl) && <div className="small muted" style={{ marginTop: 8 }}>SIM: demo tiles show a simulated scene, not real camera video.</div>}
+      {usingMock && live.length > 0 && <div className="small muted" style={{ marginTop: 8 }}>SIM: demo tiles show a simulated scene, not real camera video.</div>}
     </>
   );
 }

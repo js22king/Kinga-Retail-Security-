@@ -257,5 +257,7 @@ export interface Camera {
   status: 'dormant' | 'live' | 'offline';
   incidentId?: string;
   hlsUrl?: string;
+  /** When the HLS session URL expires (KVS LIVE sessions last ~5 minutes). */
+  expiresAt?: string;
 }
 export interface CameraList { cameras: Camera[]; available: boolean }
