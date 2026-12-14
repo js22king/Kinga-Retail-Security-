@@ -55,3 +55,47 @@ describe('cause labelling', () => {
     expect(classifyCause({ recordingAvailable: false, personPresent: false, concealmentSeen: false }).next).toBe('review');
   });
 });
+
+import { evaluateLossReport, timelineLine } from '../src/domain/signal-loss.js';
+import { pickCameras } from '../src/lib/signal-loss.js';
+
+describe('gateway loss reports', () => {
+  const now = 1_800_000_000_000;
+  const tag = (id: string, over: Partial<{ armed: boolean; released: boolean; lastBeaconAt: number }> = {}) =>
+    [id, { moduleId: id, armed: true, released: false, lastBeaconAt: now - 4000, ...over }] as const;
+
+  it('raises tag_shielded for an armed tag that missed three beacons', () => {
+    const reg = new Map([tag('m1')]);
+    expect(evaluateLossReport({ lostTags: [{ moduleId: 'm1', lastHeardAt: now - 4000 }] }, reg, now)).toEqual([{ moduleId: 'm1', kind: 'tag_shielded', lastBeaconAt: now - 4000 }]);
+  });
+  it('ignores released, disarmed, unknown and recently heard tags', () => {
+    const reg = new Map([tag('a', { released: true }), tag('b', { armed: false }), tag('c', { lastBeaconAt: now - 500 })]);
+    const out = evaluateLossReport({ lostTags: ['a', 'b', 'c', 'zz'].map((m) => ({ moduleId: m, lastHeardAt: now - 4000 })) }, reg, now);
+    expect(out).toEqual([]);
+  });
+  it('upgrades a group drop with a noise-floor jump to possible jamming', () => {
+    const reg = new Map([tag('a'), tag('b'), tag('c')]);
+    const lost = ['a', 'b', 'c'].map((m) => ({ moduleId: m, lastHeardAt: now - 4000 }));
+    expect(evaluateLossReport({ lostTags: lost, noiseFloorJumpDb: 14 }, reg, now).every((d) => d.kind === 'possible_jamming')).toBe(true);
+    expect(evaluateLossReport({ lostTags: lost, noiseFloorJumpDb: 2 }, reg, now).every((d) => d.kind === 'tag_shielded')).toBe(true);
+  });
+  it('writes timeline lines in the spec wording', () => {
+    expect(timelineLine('lost', { zone: 'Aisle 14' })).toBe('Signal lost, Aisle 14');
+    expect(timelineLine('reviewing', { cameras: 3 })).toBe('Reviewing 3 cameras');
+  });
+});
+
+describe('camera choice for the last position', () => {
+  const cams = [
+    { storeId: 's', cameraId: 'c1', name: 'C1', zone: 'A14', cone: { x: 0, y: 0, headingDeg: 0, fovDeg: 60, rangeM: 20 } },
+    { storeId: 's', cameraId: 'c2', name: 'C2', zone: 'A14' },
+    { storeId: 's', cameraId: 'c3', name: 'C3', zone: 'A9' },
+  ];
+  it('prefers cones that cover the spot', () => {
+    expect(pickCameras(cams, { zone: 'A14' }, { x: 0, y: 10, accuracyM: 2 }).map((c) => c.cameraId)).toEqual(['c1']);
+  });
+  it('falls back to the module cameras, then the zone', () => {
+    expect(pickCameras(cams, { zone: 'A14', cameraIds: ['c3'] }, { x: 50, y: -50, accuracyM: 2 }).map((c) => c.cameraId)).toEqual(['c3']);
+    expect(pickCameras(cams, { zone: 'A14' }).map((c) => c.cameraId)).toEqual(['c1', 'c2']);
+  });
+});

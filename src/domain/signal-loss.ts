@@ -140,3 +140,51 @@ export function classifyCause(f: ReviewFindings): CauseDecision {
   if (f.personPresent) return { cause: 'person_present_unclear', next: 'tracking', label: 'Person present, cause unclear' };
   return { cause: 'no_one_present', next: 'device_alert', label: 'No one present: check battery, gateway or shelf' };
 }
+
+/** A gateway's report of tags it stopped hearing, published as soon as beacons stop. */
+export interface GatewayLossReport {
+  lostTags: readonly { moduleId: string; lastHeardAt: number }[];
+  /** Rise in the gateway's 2.4 GHz noise floor over its rolling baseline, dB. */
+  noiseFloorJumpDb?: number;
+}
+
+export interface LossDecision {
+  moduleId: string;
+  kind: SignalLossKind;
+  lastBeaconAt: number;
+}
+
+/**
+ * Turns a gateway loss report into the tags that need the signal-loss response. A tag counts only
+ * if the registry says it is armed and not released, and its newest beacon (from any gateway) is
+ * at least three beacons old. If three or more tags drop together with a noise-floor jump, every
+ * one of them is raised as possible jamming.
+ */
+export function evaluateLossReport(report: GatewayLossReport, registry: ReadonlyMap<string, TagState>, now: number): LossDecision[] {
+  const candidates: LossDecision[] = [];
+  for (const lost of report.lostTags) {
+    const tag = registry.get(lost.moduleId);
+    if (!tag) continue;
+    const lastBeaconAt = Math.max(tag.lastBeaconAt, lost.lastHeardAt);
+    if (!isSignalLost({ ...tag, lastBeaconAt }, now)) continue;
+    candidates.push({ moduleId: tag.moduleId, kind: 'tag_shielded', lastBeaconAt });
+  }
+  const jamming = isPossibleJamming(candidates.map((c) => ({ moduleId: c.moduleId, at: c.lastBeaconAt })), report.noiseFloorJumpDb ?? 0);
+  return jamming ? candidates.map((c) => ({ ...c, kind: 'possible_jamming' as const })) : candidates;
+}
+
+/** Live-update lines for Watch Mode and the alert, e.g. "Reviewing 3 cameras". */
+export function timelineLine(step: 'lost' | 'located' | 'reviewing' | 'finding' | 'no_cameras', detail: { zone?: string; cameras?: number; label?: string }): string {
+  switch (step) {
+    case 'lost':
+      return `Signal lost${detail.zone ? `, ${detail.zone}` : ''}`;
+    case 'located':
+      return `Last position pinned${detail.zone ? ` in ${detail.zone}` : ''}`;
+    case 'reviewing':
+      return `Reviewing ${detail.cameras} camera${detail.cameras === 1 ? '' : 's'}`;
+    case 'no_cameras':
+      return 'No camera covers the last position. Recording unavailable';
+    case 'finding':
+      return detail.label ?? 'Review finished';
+  }
+}

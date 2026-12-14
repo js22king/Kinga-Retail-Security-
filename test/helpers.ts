@@ -56,7 +56,7 @@ export function apiEvent(routeKey: string, opts: { path?: Record<string, string>
     queryStringParameters: opts.query,
     body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
     isBase64Encoded: false,
-    requestContext: { authorizer: { jwt: { claims: { sub: 'user-1', ...opts.claims }, scopes: [] } } },
+    requestContext: { authorizer: { jwt: { claims: { sub: 'user-1', auth_time: String(Math.floor(Date.now() / 1000)), ...opts.claims }, scopes: [] } } },
   } as never;
 }
 

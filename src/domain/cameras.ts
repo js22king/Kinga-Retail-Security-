@@ -10,6 +10,10 @@ export interface CameraRecord {
   streamName?: string;
   enabled?: boolean;
   updatedAt?: number;
+  /** Mapped field of view on the store floor plan (Admin > Store map), used to pick cameras for a spot. */
+  cone?: { x: number; y: number; floor?: number; headingDeg: number; fovDeg: number; rangeM: number };
+  /** True when the store NVR/VMS or edge box can serve recorded footage for this camera. */
+  recordingAvailable?: boolean;
 }
 
 export type CameraStatus = 'dormant' | 'live' | 'offline';

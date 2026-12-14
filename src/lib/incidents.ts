@@ -342,5 +342,7 @@ const LABELS: Record<string, string> = {
   perimeter_breach: 'perimeter breach',
   geofence_exit: 'geofence exit',
   gateway_offline: 'all store gateways offline',
+  tag_shielded: 'signal lost: possible shielding',
+  possible_jamming: 'possible jamming',
 };
 const label = (t: string) => LABELS[t] ?? t;
