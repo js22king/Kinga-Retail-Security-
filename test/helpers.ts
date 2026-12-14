@@ -32,6 +32,7 @@ export const TABLE_ENV = {
   SIGHTINGS_TABLE: 'sightings',
   USER_PREFS_TABLE: 'prefs',
   CONNECTIONS_TABLE: 'connections',
+  CAMERAS_TABLE: 'cameras',
   WS_ENDPOINT: 'https://ws.example.test/live',
   USER_POOL_CLIENT_ID: 'client',
   FIRMWARE_BUCKET: 'firmware',

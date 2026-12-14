@@ -130,9 +130,17 @@ export class KingaStack extends Stack {
     const auditApi = fn('audit-api', { timeout: Duration.seconds(29) });
     const auditAnchor = fn('audit-anchor', { timeout: Duration.minutes(5) });
     const meApi = fn('me-api', { timeout: Duration.seconds(29) });
+    const camerasApi = fn('cameras-api', { timeout: Duration.seconds(29) });
 
     // ---------- Permissions (least privilege per function) ----------
     const t = data;
+    t.cameras.grantReadWriteData(camerasApi);
+    t.incidents.grantReadData(camerasApi);
+    for (const tbl of [t.stores, t.auditLog, t.auditHeads]) tbl.grantReadWriteData(camerasApi);
+    camerasApi.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['kinesisvideo:GetDataEndpoint', 'kinesisvideo:GetHLSStreamingSessionURL'],
+      resources: [`arn:${this.partition}:kinesisvideo:${this.region}:${this.account}:stream/kinga-*/*`],
+    }));
     const openers = [ingestAlert, ingestLocation, watchdog];
     for (const f of openers) {
       for (const tbl of [t.devices, t.incidents, t.incidentEvents, t.locks, t.stores, t.assignments, t.inventory]) tbl.grantReadWriteData(f);
@@ -358,6 +366,7 @@ export class KingaStack extends Stack {
       [transfersApi, ['POST /orgs/{orgId}/transfers', 'GET /orgs/{orgId}/transfers', 'GET /transfers/{transferId}', 'POST /transfers/{transferId}/receive', 'POST /transfers/{transferId}/cancel']],
       [otaApi, ['POST /orgs/{orgId}/firmware', 'POST /orgs/{orgId}/firmware/{firmwareId}/ready', 'GET /orgs/{orgId}/firmware', 'POST /orgs/{orgId}/ota/deployments', 'GET /orgs/{orgId}/ota/deployments', 'GET /ota/deployments/{deploymentId}', 'POST /ota/deployments/{deploymentId}/cancel']],
       [mapApi, ['PUT /stores/{storeId}/floor-plan', 'PUT /stores/{storeId}/gateways/{gatewayId}', 'GET /stores/{storeId}/map', 'GET /stores/{storeId}/locate', 'GET /stores/{storeId}/feed']],
+      [camerasApi, ['GET /stores/{storeId}/cameras', 'PUT /stores/{storeId}/cameras/{cameraId}']],
       [auditApi, ['GET /orgs/{orgId}/audit', 'GET /incidents/{incidentId}/custody']],
       [analyticsApi, ['GET /orgs/{orgId}/analytics/overview', 'GET /orgs/{orgId}/analytics/handoffs', 'GET /orgs/{orgId}/analytics/recovered', 'GET /orgs/{orgId}/analytics/mesh', 'GET /orgs/{orgId}/analytics/users']],
     ];
