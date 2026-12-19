@@ -25,6 +25,8 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import { AwsCustomResource, AwsCustomResourcePolicy, PhysicalResourceId } from 'aws-cdk-lib/custom-resources';
 import { Construct } from 'constructs';
 import { Data } from './data.js';
+import { Tls13Edge } from './tls13.js';
+import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import { ROLES } from '../src/domain/rbac.js';
 import { RECOVERY_WINDOW_SECONDS } from '../src/handlers/incident-steps.js';
 
@@ -142,7 +144,7 @@ export class KingaStack extends Stack {
       actions: ['kinesisvideo:GetDataEndpoint', 'kinesisvideo:GetHLSStreamingSessionURL'],
       resources: [`arn:${this.partition}:kinesisvideo:${this.region}:${this.account}:stream/kinga-*/*`],
     }));
-    const openers = [ingestAlert, ingestLocation, watchdog, gatewayOffline];
+    const openers = [ingestAlert, ingestLocation, watchdog, gatewayOffline, ingestGateway];
     for (const f of openers) {
       for (const tbl of [t.devices, t.incidents, t.incidentEvents, t.locks, t.stores, t.assignments, t.inventory]) tbl.grantReadWriteData(f);
     }
@@ -330,18 +332,44 @@ export class KingaStack extends Stack {
       passwordPolicy: { minLength: 12, requireSymbols: true },
       accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
       featurePlan: cognito.FeaturePlan.PLUS,
+      // Passkeys (FIDO2/WebAuthn) as a first factor, required for L4 and L5 by the app (spec MFA table).
+      signInPolicy: { allowedFirstAuthFactors: { password: true, passkey: true } },
+      passkeyRelyingPartyId: this.node.tryGetContext('webDomain') as string | undefined,
+      passkeyUserVerification: cognito.PasskeyUserVerification.REQUIRED,
       customAttributes: {
         orgId: new cognito.StringAttribute({ mutable: true, maxLen: 64 }),
         stores: new cognito.StringAttribute({ mutable: true, maxLen: 2048 }),
       },
       removalPolicy: prod ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY,
     });
+    // A passkey with user verification satisfies required MFA on its own (Cognito
+    // FactorConfiguration MULTI_FACTOR_WITH_USER_VERIFICATION). TOTP stays as the backup factor.
+    new AwsCustomResource(this, 'PasskeyCountsAsMfa', {
+      onUpdate: {
+        service: 'CognitoIdentityServiceProvider',
+        action: 'setUserPoolMfaConfig',
+        parameters: {
+          UserPoolId: userPool.userPoolId,
+          MfaConfiguration: 'ON',
+          SoftwareTokenMfaConfiguration: { Enabled: true },
+          WebAuthnConfiguration: {
+            ...(this.node.tryGetContext('webDomain') ? { RelyingPartyId: this.node.tryGetContext('webDomain') } : {}),
+            UserVerification: 'required',
+            FactorConfiguration: 'MULTI_FACTOR_WITH_USER_VERIFICATION',
+          },
+        },
+        physicalResourceId: PhysicalResourceId.of('passkey-mfa'),
+      },
+      policy: AwsCustomResourcePolicy.fromSdkCalls({ resources: [userPool.userPoolArn] }),
+      installLatestAwsSdk: true,
+    });
     for (const role of ROLES) new cognito.CfnUserPoolGroup(this, `Group-${role}`, { userPoolId: userPool.userPoolId, groupName: role });
     // Users can read but never write their own tenant or store scope.
     const readAttrs = new cognito.ClientAttributes().withStandardAttributes({ email: true, emailVerified: true }).withCustomAttributes('orgId', 'stores');
     const writeAttrs = new cognito.ClientAttributes().withStandardAttributes({ email: true });
     const client = userPool.addClient('WebClient', {
-      authFlows: { userSrp: true },
+      // user: choice-based sign-in (passkey or password + TOTP).
+      authFlows: { userSrp: true, user: true },
       readAttributes: readAttrs,
       writeAttributes: writeAttrs,
       accessTokenValidity: Duration.minutes(60),
@@ -415,11 +443,92 @@ export class KingaStack extends Stack {
     bus.grantPutEventsTo(purge);
     new CfnOutput(this, 'RealtimeUrl', { value: wsStage.url });
 
+    // ---------- Alarm-to-camera (Python) and signal-loss review ----------
+    const cameraMap = new dynamodb.Table(this, 'CameraMap', {
+      partitionKey: { name: 'store_zone', type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      encryption: dynamodb.TableEncryption.CUSTOMER_MANAGED,
+      encryptionKey: data.dataKey,
+      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
+      removalPolicy: prod ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY,
+    });
+    const seenEvents = new dynamodb.Table(this, 'SeenModuleEvents', {
+      partitionKey: { name: 'event_id', type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      encryption: dynamodb.TableEncryption.CUSTOMER_MANAGED,
+      encryptionKey: data.dataKey,
+      timeToLiveAttribute: 'ttl',
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    const alertTopic = new sns.Topic(this, 'IncidentAlerts', { displayName: 'Kinga incident alerts', masterKey: data.dataKey, enforceSSL: true });
+    const geofenceTrigger = new lambda.Function(this, 'GeofenceTrigger', {
+      functionName: `kinga-geofence-trigger-${props.stage}`,
+      runtime: lambda.Runtime.PYTHON_3_12,
+      architecture: lambda.Architecture.ARM_64,
+      handler: 'handler.handler',
+      code: lambda.Code.fromAsset(path.join(here, '..', 'lambda', 'geofence_trigger'), { exclude: ['test_*', '__pycache__', 'requirements.txt'] }),
+      timeout: Duration.seconds(60),
+      memorySize: 1024,
+      tracing: lambda.Tracing.ACTIVE,
+      environment: {
+        CAMERA_MAP_TABLE: cameraMap.tableName,
+        SEEN_EVENTS_TABLE: seenEvents.tableName,
+        INCIDENT_BUCKET: data.stagingBucket.bucketName,
+        ALERT_TOPIC_ARN: alertTopic.topicArn,
+        EVENT_BUS_NAME: bus.eventBusName,
+        STITCH_CALLBACK_URL: `${api.apiEndpoint}/vms-callbacks`,
+        VMS_HOST_TEMPLATE: (this.node.tryGetContext('vmsHostTemplate') as string | undefined) ?? 'vms.{store}.internal',
+        VMS_CA_BUNDLE: '/opt/kinga/vms-ca.pem',
+        CLIENT_CERT: '/opt/kinga/client.pem',
+        CLIENT_KEY: '/opt/kinga/client.key',
+      },
+      logGroup: new logs.LogGroup(this, 'GeofenceTriggerLogs', { retention: logs.RetentionDays.THREE_MONTHS, removalPolicy: RemovalPolicy.DESTROY }),
+    });
+    cameraMap.grantReadData(geofenceTrigger);
+    seenEvents.grantReadWriteData(geofenceTrigger);
+    data.stagingBucket.grantPut(geofenceTrigger);
+    alertTopic.grantPublish(geofenceTrigger);
+    bus.grantPutEventsTo(geofenceTrigger);
+    geofenceTrigger.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['kinesisvideo:GetDataEndpoint', 'kinesisvideo:GetClip', 'kinesisvideo:GetHLSStreamingSessionURL'],
+      resources: [`arn:${this.partition}:kinesisvideo:${this.region}:${this.account}:stream/kinga-*/*`],
+    }));
+    geofenceTrigger.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['secretsmanager:GetSecretValue'],
+      resources: [`arn:${this.partition}:secretsmanager:${this.region}:${this.account}:secret:kinga/*`],
+    }));
+    // Modules publish {headers, body} envelopes (HMAC-signed body) on kinga/{store}/{module}/events.
+    rule('ModuleEventRule', "SELECT * FROM 'kinga/+/+/events'", geofenceTrigger, true);
+    new events.Rule(this, 'SignalLossReview', {
+      eventBus: bus,
+      eventPattern: { source: ['kinga.signal-loss'], detailType: ['Recorded Footage Review Requested'] },
+      targets: [new targets.LambdaFunction(geofenceTrigger, { retryAttempts: 2 })],
+    });
+    const findings = fn('signal-loss-findings');
+    t.incidents.grantReadWriteData(findings);
+    t.storeFeed.grantWriteData(findings);
+    new events.Rule(this, 'SignalLossFindings', {
+      eventBus: bus,
+      eventPattern: { source: ['kinga.video-review'], detailType: ['Recorded Footage Review Finished'] },
+      targets: [new targets.LambdaFunction(findings, { retryAttempts: 4 })],
+    });
+    // Signed VMS callbacks (stitch ready, review findings). No JWT: the HMAC signature authenticates.
+    api.addRoutes({ path: '/vms-callbacks', methods: [apigw.HttpMethod.POST], integration: new HttpLambdaIntegration('VmsCallbackIntegration', geofenceTrigger), authorizer: new apigw.HttpNoneAuthorizer() });
+    // The gateway status path now runs the signal-loss response.
+    t.cameras.grantReadData(ingestGateway);
+    t.sightings.grantReadData(ingestGateway);
+    bus.grantPutEventsTo(ingestGateway);
+
+    // ---------- TLS 1.3-only edge ----------
+    new Tls13Edge(this, 'Tls13', { apiEndpoint: api.apiEndpoint, realtimeUrl: wsStage.url });
+    new CfnOutput(this, 'AlertTopicArn', { value: alertTopic.topicArn });
+
     // ---------- Alarms ----------
     const alarm = (name: string, metric: cloudwatch.IMetric, threshold = 1) =>
       new cloudwatch.Alarm(this, name, { metric, threshold, evaluationPeriods: 1, treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING }).addAlarmAction(new cwActions.SnsAction(onCall));
     alarm('IotRuleDlqDepth', ruleDlq.metricApproximateNumberOfMessagesVisible({ period: Duration.minutes(1) }));
     alarm('IngestAlertErrors', ingestAlert.metricErrors({ period: Duration.minutes(1) }));
+    alarm('GeofenceTriggerErrors', geofenceTrigger.metricErrors({ period: Duration.minutes(1) }));
     alarm('GatewayOfflineErrors', gatewayOffline.metricErrors({ period: Duration.minutes(1) }));
     alarm('PurgeFailures', purge.metricErrors({ period: Duration.minutes(5) }));
     alarm('CommitFailures', commit.metricErrors({ period: Duration.minutes(5) }));
