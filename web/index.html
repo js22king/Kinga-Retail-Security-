@@ -5,7 +5,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#0b1120" />
     <title>Kinga Retail Security</title>
+    <meta name="claude:search" content="Clickable preview of the Kinga retail security app on sample data: Home, Live cameras and store map, Alerts, Shipments and Access tabs, plus a full-screen Watch Mode, incident actions with MFA re-check and an Admin console. Switch the store state and the clearance level from the demo bar. Slate industrial dashboard in light and dark.">
     <script>
+      // Some embedded viewers block storage; fall back to memory so the app still runs.
+      try { localStorage.getItem('k'); } catch (e) { var m = {}; Object.defineProperty(window, 'localStorage', { value: { getItem: function (k) { return k in m ? m[k] : null; }, setItem: function (k, v) { m[k] = String(v); }, removeItem: function (k) { delete m[k]; } } }); }
       (function () {
         var t = localStorage.getItem('kinga-theme');
         if (!t) t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
