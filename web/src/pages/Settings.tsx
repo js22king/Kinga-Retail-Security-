@@ -123,13 +123,8 @@ function StoreSettingsForm({ store, readOnly }: { store: Store; readOnly: boolea
         <label className="field span-6">Decision window (hours)<input type="number" min={1} max={72} value={data.decisionWindowHours} onChange={(e) => set({ decisionWindowHours: Number(e.target.value) })} /></label>
         <label className="field span-6">Escalate if not acknowledged (seconds)<input type="number" min={15} max={600} value={data.ackTimeoutSeconds} onChange={(e) => set({ ackTimeoutSeconds: Number(e.target.value) })} /></label>
         <label className="field span-6">Evidence retention (days)<input type="number" min={30} max={3650} value={data.evidenceRetentionDays} onChange={(e) => set({ evidenceRetentionDays: Number(e.target.value) })} /></label>
-        <label className="field span-6">Face mode
-          <select value={data.faceMode} onChange={(e) => set({ faceMode: e.target.value as StoreSettings['faceMode'] })}>
-            <option value="off">Off</option><option value="capture">Capture only</option><option value="match">Match (watchlist)</option>
-          </select>
-        </label>
+        <p className="field span-6 muted">Facial recognition and watchlists are off and cannot be turned on. Cameras act only on a module alarm, within that one incident.</p>
         <div className="span-6"><Toggle label="Plate reads" value={data.plateReadsEnabled} onChange={(v) => set({ plateReadsEnabled: v })} /></div>
-        <div className="span-6"><Toggle label="Watchlist" hint="Needs face mode Match" value={data.watchlistEnabled} disabled={readOnly || data.faceMode !== 'match'} onChange={(v) => set({ watchlistEnabled: v })} /></div>
         <div className="span-6"><Toggle label="Customer safety alerts" hint="Large-format stores, always human-approved" value={data.customerAlertsEnabled} onChange={(v) => set({ customerAlertsEnabled: v })} /></div>
       </div>
       {!readOnly && (

@@ -53,7 +53,7 @@ export function I({ n, s = 20, className }: { n: IconName; s?: number; className
 }
 
 export function Chip({ tone = 'info', icon, children, pulse, big }: { tone?: Tone; icon?: IconName; children: ReactNode; pulse?: boolean; big?: boolean }) {
-  return <span className={`chip t-${tone}${pulse ? ' pulse' : ''}${big ? ' big' : ''}`}>{icon && <I n={icon} s={big ? 15 : 13} />}{children}</span>;
+  return <span className={`kchip t-${tone}${pulse ? ' kpulse' : ''}${big ? ' big' : ''}`}>{icon && <I n={icon} s={big ? 15 : 13} />}{children}</span>;
 }
 
 export function Card({ title, to, right, children, tone, className }: { title?: ReactNode; to?: string; right?: ReactNode; children: ReactNode; tone?: Tone; className?: string }) {
@@ -64,7 +64,7 @@ export function Card({ title, to, right, children, tone, className }: { title?: 
     </div>
   );
   return (
-    <section className={`card${tone ? ` edge t-${tone}` : ''} ${className ?? ''}`}>
+    <section className={`kcard${tone ? ` edge t-${tone}` : ''} ${className ?? ''}`}>
       {to ? <Link to={to} className="ct-link">{head}</Link> : head}
       {children}
     </section>
@@ -100,9 +100,9 @@ export function CamTile({ label, mode, clock, sim = true, badge }: { label: stri
     dormant: ['moon', 'Dormant'], offline: ['cloudOff', 'No link'], camoff: ['triangle', 'Camera offline'], norec: ['triangle', 'Recording unavailable'], noaccess: ['lock', 'Live · No access'],
   };
   return (
-    <div className={`cam ${mode !== 'live' ? 'dorm' : ''}`}>
+    <div className={`kcam ${mode !== 'live' ? 'dorm' : ''}`}>
       <Scene subject={mode === 'live'} />
-      {mode === 'live' && <div className="cam-tag"><span className="livechip"><i />Live{sim ? ' · SIM' : ''}</span>{badge}</div>}
+      {mode === 'live' && <div className="kcam-tag"><span className="livechip"><i />Live{sim ? ' · SIM' : ''}</span>{badge}</div>}
       {over[mode] && <div className="cam-ov"><I n={over[mode]![0]} s={18} /><span>{over[mode]![1]}</span></div>}
       <div className="cam-lb">{label}</div>
       {clock && mode === 'live' && <div className="cam-clock">{clock}</div>}
@@ -115,7 +115,7 @@ export function StoreMap({ incident, height = 200, pins = 'status', lost }: { in
   const aisles = [0, 1, 2, 3, 4, 5];
   const modPins: [number, number][] = [[56, 60], [100, 110], [144, 50], [190, 90], [200, 124], [56, 120], [100, 58]];
   return (
-    <svg className="map" viewBox="0 0 320 214" style={{ height }} role="img" aria-label="Store floor plan with cameras, geofence and module pins">
+    <svg className="kmap" viewBox="0 0 320 214" style={{ height }} role="img" aria-label="Store floor plan with cameras, geofence and module pins">
       <rect x="4" y="4" width="312" height="206" rx="6" fill="none" stroke="var(--mut)" strokeWidth="2" />
       {aisles.map((i) => (
         <g key={i}>
@@ -170,12 +170,12 @@ export function MfaSheet({ action, onDone, onClose }: { action: string; onDone: 
   return (
     <Sheet title="Confirm it's you" onClose={onClose}>
       <p className="mut">{action} needs a fresh MFA check. It is written to the audit log.</p>
-      <button className="btn pri w" onClick={onDone}><I n="fingerprint" />Use passkey</button>
+      <button className="kbtn pri w" onClick={onDone}><I n="fingerprint" />Use passkey</button>
       <form className="mfa-row" onSubmit={(e) => { e.preventDefault(); const v = new FormData(e.currentTarget).get('code'); if (/^\d{6}$/.test(String(v))) onDone(); }}>
         <input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} placeholder="6-digit code" aria-label="Authenticator code" required />
-        <button className="btn">Verify</button>
+        <button className="kbtn">Verify</button>
       </form>
-      <p className="mut small">SMS codes are not offered. Five failed tries lock the account for 15 minutes.</p>
+      <p className="mut ksmall">SMS codes are not offered. Five failed tries lock the account for 15 minutes.</p>
     </Sheet>
   );
 }
@@ -190,7 +190,7 @@ export function AdSlot({ kind, house }: { kind: 'card' | 'row' | 'banner'; house
   return (
     <aside className={`ad ${kind}`} aria-label={house ? 'Kinga product ad' : 'Sponsored'}>
       <span className="ad-img">{house ? <I n="box" s={28} /> : 'Image'}</span>
-      <div><span className="sp">{copy[0]}</span><p className="ad-t">{copy[1]}</p><p className="mut small">{house ? 'Kinga house ad' : 'Contextual ad, no tracking'}</p></div>
+      <div><span className="sp">{copy[0]}</span><p className="ad-t">{copy[1]}</p><p className="mut ksmall">{house ? 'Kinga house ad' : 'Contextual ad, no tracking'}</p></div>
     </aside>
   );
 }
