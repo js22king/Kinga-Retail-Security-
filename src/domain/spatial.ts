@@ -443,8 +443,8 @@ const pointOk = (p: unknown, bounds?: { widthM: number; heightM: number }): p is
 };
 
 export function validatePlacement(raw: unknown, bounds?: { widthM: number; heightM: number }): CameraPlacement {
-  const p = raw as Partial<CameraPlacement>;
-  if (!pointOk(p, bounds)) throw new MapError('placement x and y must be on (or within 200 m of) the floor plan');
+  const p = (raw ?? {}) as Partial<CameraPlacement>;
+  if (!pointOk(raw, bounds)) throw new MapError('placement x and y must be on (or within 200 m of) the floor plan');
   if (!finite(p.headingDeg)) throw new MapError('headingDeg is required');
   if (!finite(p.fovDeg) || p.fovDeg < 10 || p.fovDeg > 360) throw new MapError('fovDeg must be 10 to 360');
   if (!finite(p.rangeM) || p.rangeM < 1 || p.rangeM > 150) throw new MapError('rangeM must be 1 to 150 metres');
