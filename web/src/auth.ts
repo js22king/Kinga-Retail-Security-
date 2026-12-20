@@ -77,3 +77,10 @@ export function signOut() {
 export function claimsOf(token: string): Record<string, unknown> {
   return JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
 }
+
+/** Access token for calls Cognito authorizes itself (passkey registration). */
+export function accessToken(): Promise<string | null> {
+  const user = pool?.getCurrentUser();
+  if (!user) return Promise.resolve(null);
+  return new Promise((resolve) => user.getSession((err: Error | null, s: CognitoUserSession | null) => resolve(err || !s?.isValid() ? null : s.getAccessToken().getJwtToken())));
+}
