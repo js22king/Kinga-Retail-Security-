@@ -1,6 +1,6 @@
 /** MQTT topic layout from the architecture doc. */
 
-export type TopicKind = 'module_alert' | 'module_heartbeat' | 'module_location' | 'perimeter_alert' | 'gateway_status';
+export type TopicKind = 'module_alert' | 'module_heartbeat' | 'module_location' | 'perimeter_alert' | 'gateway_status' | 'edge_detections';
 
 export interface ParsedTopic {
   kind: TopicKind;
@@ -23,8 +23,12 @@ export function parseTopic(topic: string): ParsedTopic | undefined {
   }
   if (group === 'perimeter' && leaf === 'alert') return { kind: 'perimeter_alert', storeId, sourceId };
   if (group === 'gateways' && leaf === 'status') return { kind: 'gateway_status', storeId, sourceId };
+  if (group === 'edge' && leaf === 'detections') return { kind: 'edge_detections', storeId, sourceId };
   return undefined;
 }
 
 export const moduleCommandTopic = (storeId: string, moduleId: string) =>
   `stores/${storeId}/modules/${moduleId}/command`;
+
+/** Commands to the store's edge video box(es); edgeId "all" for every box in the store. */
+export const edgeCommandTopic = (storeId: string, edgeId = 'all') => `stores/${storeId}/edge/${edgeId}/command`;

@@ -1,22 +1,16 @@
 import { PutCommand } from '@aws-sdk/lib-dynamodb';
-import { GetDataEndpointCommand, KinesisVideoClient } from '@aws-sdk/client-kinesis-video';
-import { GetHLSStreamingSessionURLCommand, KinesisVideoArchivedMediaClient } from '@aws-sdk/client-kinesis-video-archived-media';
 import { ddb } from '../lib/aws.js';
 import { tables } from '../lib/env.js';
 import { queryAll } from '../lib/ddb-util.js';
 import { HttpError, authorizeStore, body, json, pathParam, router } from '../lib/http.js';
 import { appendChained } from '../lib/chain.js';
 import { appendCustody } from '../lib/custody.js';
-import { log } from '../lib/log.js';
+import { HLS_EXPIRES_SECONDS, hlsUrl } from '../lib/video.js';
 import { orgStream } from '../domain/audit.js';
 import { hasPermission } from '../domain/rbac.js';
 import { CAMERA_ID, STREAM_NAME, liveCameras, type CameraRecord, type CameraStatus } from '../domain/cameras.js';
 import type { IncidentRecord } from '../domain/incident.js';
 
-const kvs = new KinesisVideoClient({});
-const endpoints = new Map<string, KinesisVideoArchivedMediaClient>();
-/** Live HLS sessions last 5 minutes; the dashboard refetches the list to renew. */
-const HLS_EXPIRES_SECONDS = 300;
 /** Incidents older than this are not checked (an OPEN or TRACKING one is far younger). */
 const LOOKBACK_MS = 3 * 24 * 3600_000;
 
@@ -97,21 +91,4 @@ export const handler = router({
   },
 });
 
-/** LIVE HLS session URL, or undefined when the stream doesn't exist or has no recent media. */
-async function liveUrl(streamName: string): Promise<string | undefined> {
-  try {
-    let media = endpoints.get(streamName);
-    if (!media) {
-      const ep = await kvs.send(new GetDataEndpointCommand({ StreamName: streamName, APIName: 'GET_HLS_STREAMING_SESSION_URL' }));
-      media = new KinesisVideoArchivedMediaClient({ endpoint: ep.DataEndpoint });
-      endpoints.set(streamName, media);
-    }
-    const res = await media.send(new GetHLSStreamingSessionURLCommand({ StreamName: streamName, PlaybackMode: 'LIVE', Expires: HLS_EXPIRES_SECONDS }));
-    return res.HLSStreamingSessionURL;
-  } catch (err) {
-    const name = (err as { name?: string }).name;
-    if (name === 'ResourceNotFoundException' || name === 'NoDataRetentionException') return undefined;
-    log('warn', 'hls url failed', { streamName, error: (err as Error).message });
-    return undefined;
-  }
-}
+const liveUrl = (streamName: string) => hlsUrl(streamName);
