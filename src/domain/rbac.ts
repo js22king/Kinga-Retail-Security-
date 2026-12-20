@@ -12,17 +12,17 @@
 export const ROLES = [
   'platform_admin', // Kinga operations: onboard retailers. Not grantable by org admins.
   'org_admin', // Retailer's central admin: stores, users, settings, inventory for every store.
-  'security_admin', // Watchlist management (two-person rule enforced in that service).
   'monitor', // Incident monitor: confirm subject, false alarm, no theft, Stolen.
   'regional_manager', // Oversees a set of stores (custom:stores): analytics, incidents, inventory, modules.
   'store_manager', // Store-level admin: inventory, modules, staff, incident summaries.
   'staff', // Floor staff: tag/release modules, receive silent alerts, mark recovered.
   'police', // Law-enforcement liaison: read shared incidents, mark recovered.
+  'auditor', // Read-only access to the audit log for compliance review.
 ] as const;
 
 export type Role = (typeof ROLES)[number];
 
-export const ORG_WIDE_ROLES: ReadonlySet<Role> = new Set(['org_admin', 'security_admin']);
+export const ORG_WIDE_ROLES: ReadonlySet<Role> = new Set(['org_admin', 'auditor']);
 
 export type Permission =
   | 'org:manage'
@@ -38,7 +38,6 @@ export type Permission =
   | 'incident:read'
   | 'incident:decide'
   | 'incident:recover'
-  | 'watchlist:manage'
   | 'analytics:read'
   | 'audit:read'
   | 'ota:manage'
@@ -47,13 +46,52 @@ export type Permission =
 const GRANTS: Record<Role, readonly Permission[]> = {
   platform_admin: ['org:manage', 'store:create', 'store:update', 'store:read', 'user:manage', 'module:register', 'module:read', 'inventory:read', 'analytics:read', 'audit:read', 'ota:manage'],
   org_admin: ['store:create', 'store:update', 'store:read', 'user:manage', 'module:register', 'module:assign', 'module:read', 'inventory:upload', 'inventory:read', 'incident:read', 'analytics:read', 'audit:read', 'ota:manage', 'transfer:manage'],
-  security_admin: ['store:read', 'watchlist:manage', 'incident:read'],
   monitor: ['store:read', 'module:read', 'inventory:read', 'incident:read', 'incident:decide', 'incident:recover'],
   regional_manager: ['store:read', 'transfer:manage', 'module:assign', 'module:read', 'inventory:upload', 'inventory:read', 'incident:read', 'incident:recover', 'analytics:read'],
   store_manager: ['store:read', 'transfer:manage', 'module:assign', 'module:read', 'inventory:upload', 'inventory:read', 'incident:read', 'incident:recover', 'analytics:read'],
   staff: ['store:read', 'module:assign', 'module:read', 'inventory:read', 'incident:read', 'incident:recover'],
   police: ['incident:read', 'incident:recover'],
+  auditor: ['store:read', 'audit:read'],
 };
+
+/**
+ * Clearance levels from the final app and security spec. A user's level is the highest of their
+ * roles. Law enforcement and auditors sit outside the L1 to L5 ladder.
+ */
+export type Clearance = 'L5' | 'L4' | 'L3' | 'L2' | 'L1' | 'LE' | 'AUDITOR';
+
+const CLEARANCE: Record<Role, Clearance> = {
+  platform_admin: 'L5',
+  org_admin: 'L5',
+  regional_manager: 'L4',
+  store_manager: 'L3',
+  monitor: 'L2',
+  staff: 'L1',
+  police: 'LE',
+  auditor: 'AUDITOR',
+};
+
+const LADDER: readonly Clearance[] = ['L1', 'L2', 'L3', 'L4', 'L5'];
+
+export function clearanceOf(roles: readonly Role[]): Clearance | undefined {
+  const levels = roles.map((r) => CLEARANCE[r]);
+  const ranked = levels.filter((l) => LADDER.includes(l)).sort((a, b) => LADDER.indexOf(b) - LADDER.indexOf(a));
+  if (ranked.length) return ranked[0];
+  if (levels.includes('LE')) return 'LE';
+  if (levels.includes('AUDITOR')) return 'AUDITOR';
+  return undefined;
+}
+
+/** True if the principal's clearance is on the ladder and at least `min`. */
+export function hasClearance(roles: readonly Role[], min: Exclude<Clearance, 'LE' | 'AUDITOR'>): boolean {
+  const c = clearanceOf(roles);
+  return c !== undefined && LADDER.includes(c) && LADDER.indexOf(c) >= LADDER.indexOf(min);
+}
+
+/** Watch Mode (live follow of one incident) needs L2 or above. */
+export function canUseWatchMode(roles: readonly Role[]): boolean {
+  return hasClearance(roles, 'L2');
+}
 
 export interface Principal {
   sub: string;

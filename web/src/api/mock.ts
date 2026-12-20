@@ -2,7 +2,7 @@
 // state so the UI flows (assign, pallet, release, Stolen) can be exercised.
 import type {
   AnalyticsOverview, Handoff, Incident, IncidentAction, InventoryItem, Module, Org,
-  RecoveredAsset, StoreSettings, ItemTaken, Role, Gateway, FeedEvent, FloorPlan, EvidenceCase, SystemHealth, NotificationPrefs, Store, UploadPreview, User, UserAudit, Severity,
+  RecoveredAsset, StoreSettings, ItemTaken, Role, Gateway, FeedEvent, FloorPlan, EvidenceCase, SystemHealth, NotificationPrefs, Store, CameraList, Camera, UploadPreview, User, UserAudit, Severity,
 } from './types';
 
 const now = Date.now();
@@ -276,6 +276,20 @@ export const mock = {
       ...users.filter((u) => u.active && u.lastLogin && now - Date.parse(u.lastLogin) > 30 * 86_400_000).map((u) => ({ userId: u.id, issue: 'No login in 30+ days' })),
     ],
   }),
+  cameras: (): Promise<CameraList> => {
+    const active = incidents.filter((i) => ['open', 'identifying', 'tracking'].includes(i.state));
+    const cams: Camera[] = [];
+    stores.forEach((s, si) => {
+      ['Sales floor A', 'Sales floor B', 'Exit portal', 'Stockroom', 'Loading bay'].forEach((zone, zi) => {
+        const inc = active.find((i) => i.storeId === s.id && i.zone === zone);
+        cams.push({
+          id: `CAM-${s.id.slice(3)}-${zi + 1}`, name: `${zone} cam`, storeId: s.id, storeName: s.name, zone,
+          status: inc ? 'live' : si === 2 && zi === 4 ? 'offline' : 'dormant', incidentId: inc?.id,
+        });
+      });
+    });
+    return delay({ cameras: cams, available: true });
+  },
   feed: (): Promise<FeedEvent[]> => {
     const kinds: [FeedEvent['kind'], (m: Module) => string][] = [
       ['armed', (m) => `${m.id} armed${m.assignment ? ` · ${m.assignment.description}` : ''}`],

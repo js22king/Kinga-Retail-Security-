@@ -1,5 +1,6 @@
 import type { APIGatewayProxyEventV2WithJWTAuthorizer, APIGatewayProxyResultV2 } from 'aws-lambda';
-import { authorize, isRole, type Permission, type Principal } from '../domain/rbac.js';
+import { authorize, clearanceOf, isRole, type Permission, type Principal } from '../domain/rbac.js';
+import { checkSessionAge } from '../domain/session-policy.js';
 import { getStore } from './stores.js';
 import type { StoreRecord } from '../domain/store.js';
 
@@ -25,6 +26,10 @@ export function principal(event: ApiEvent): Principal {
   const roles = listClaim(claims['cognito:groups']).filter(isRole);
   const orgId = typeof claims['custom:orgId'] === 'string' && claims['custom:orgId'] ? String(claims['custom:orgId']) : undefined;
   if (!orgId && !roles.includes('platform_admin')) throw new HttpError(403, 'user has no organization');
+  // Per-clearance session length (spec MFA table). Cognito puts the sign-in time in auth_time.
+  const authTime = claims.auth_time === undefined ? undefined : Number(claims.auth_time);
+  const verdict = checkSessionAge(clearanceOf(roles), authTime, Math.floor(Date.now() / 1000));
+  if (!verdict.ok) throw new HttpError(401, verdict.reason === 'session_expired' ? 'session expired for your clearance level, sign in again' : 'token has no sign-in time');
   return { sub, orgId, roles, stores: listClaim(claims['custom:stores']) };
 }
 

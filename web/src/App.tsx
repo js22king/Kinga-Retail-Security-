@@ -1,32 +1,45 @@
 import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
-import Shell from './components/Shell';
-import Dashboard from './pages/Dashboard';
-import StoreMap from './pages/StoreMap';
-import Modules from './pages/Modules';
-import Evidence from './pages/Evidence';
-import Settings from './pages/Settings';
-import Incidents from './pages/Incidents';
-import IncidentDetail from './pages/IncidentDetail';
 import { SessionProvider } from './session';
+import { KingaProvider } from './app/store';
+import Shell from './app/Shell';
+import { Alerts, Home, IncidentDetail, Live } from './app/screens-main';
+import { About, Access, Admin, CaseView, Reports, Security, Settings, Shipments, Terms, WatchMode } from './app/screens-more';
+// Older detail pages, now reached from the Admin console.
+import Modules from './pages/Modules';
+import StoreMap from './pages/StoreMap';
+import Evidence from './pages/Evidence';
+import './app/app.css';
 
-// HashRouter so deep links work on static hosting (Amplify) without rewrite rules.
+// HashRouter so deep links work on static hosting (Amplify, artifact preview) without rewrite rules.
 export default function App() {
   return (
     <SessionProvider>
-      <HashRouter>
-        <Routes>
-          <Route element={<Shell />}>
-            <Route index element={<Dashboard />} />
-            <Route path="map" element={<StoreMap />} />
-            <Route path="modules" element={<Modules />} />
-            <Route path="evidence" element={<Evidence />} />
-            <Route path="settings" element={<Settings />} />
-            <Route path="incidents" element={<Incidents />} />
-            <Route path="incidents/:id" element={<IncidentDetail />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Route>
-        </Routes>
-      </HashRouter>
+      <KingaProvider>
+        <HashRouter>
+          <Routes>
+            <Route element={<Shell />}>
+              <Route index element={<Home />} />
+              <Route path="live" element={<Live />} />
+              <Route path="alerts" element={<Alerts />} />
+              <Route path="alerts/:id" element={<IncidentDetail />} />
+              <Route path="shipments" element={<Shipments />} />
+              <Route path="access" element={<Access />} />
+              <Route path="watch/:id" element={<WatchMode />} />
+              <Route path="admin" element={<Admin />} />
+              <Route path="admin/devices" element={<Modules />} />
+              <Route path="admin/map" element={<StoreMap />} />
+              <Route path="admin/evidence" element={<Evidence />} />
+              <Route path="reports" element={<Reports />} />
+              <Route path="settings" element={<Settings />} />
+              <Route path="security" element={<Security />} />
+              <Route path="about" element={<About />} />
+              <Route path="terms" element={<Terms />} />
+              <Route path="case" element={<CaseView />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Route>
+          </Routes>
+        </HashRouter>
+      </KingaProvider>
     </SessionProvider>
   );
 }

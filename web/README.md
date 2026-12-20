@@ -1,6 +1,10 @@
 # Kinga web dashboard
 
-React + Vite admin dashboard and staff screens for Kinga Retail Security, in the "Gold High-Class" theme (metallic gold on obsidian `#0B0C10` / charcoal `#1F2833`, with a high-visibility light mode).
+React + Vite admin dashboard and staff screens for Kinga Retail Security, in a high-contrast industrial theme (slate grays, one blue accent, flat surfaces) with a light/dark switch in the header. Status colours are reserved for state (good, info, warning, serious, critical, offline) and always ship with an icon and a label.
+
+The dashboard opens on a monitoring layout: a system status strip (alert link, active alarms, modules, gateways, cameras, video buffer), a camera wall beside a live event log, then triage and analytics.
+
+**Camera feeds** use `GET /stores/{storeId}/cameras` (backend PR 9) → `{ cameras: [{ cameraId, name, zone, status: 'dormant' | 'live' | 'offline', incidentId?, hlsUrl?, expiresAt? }] }`. The list refreshes every 10 s; a tile keeps its current KVS session URL and switches to the new one only within a minute of `expiresAt`, so video doesn't restart. Users without `incident:read` get no `hlsUrl` and see "Live · No access". Cameras stay dormant (recording to the edge NVR) until an incident opens in their zone; live cameras play their HLS URL (Kinesis Video Streams) with hls.js, or natively on Safari. If the route isn't deployed (404), the panel says the feed isn't connected. The demo data shows a simulated scene marked "SIM".
 
 ```bash
 cd web

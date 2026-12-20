@@ -19,11 +19,11 @@ export default function LiveMap({ track, height = 340 }: { track: GeoFix[]; heig
 
   useEffect(() => {
     if (!map.current || !layer.current || !track.length) return;
-    const gold = getComputedStyle(document.documentElement).getPropertyValue('--gold').trim() || '#d4af37';
+    const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#3b82f6';
     layer.current.clearLayers();
     const pts = track.map((f) => [f.lat, f.lng] as [number, number]);
-    L.polyline(pts, { color: gold, weight: 4, opacity: 0.9 }).addTo(layer.current);
-    L.circleMarker(pts[0], { radius: 6, color: gold, fillColor: '#15151a', fillOpacity: 1, weight: 2 }).bindTooltip('Left store').addTo(layer.current);
+    L.polyline(pts, { color: accent, weight: 4, opacity: 0.9 }).addTo(layer.current);
+    L.circleMarker(pts[0], { radius: 6, color: accent, fillColor: '#0b1120', fillOpacity: 1, weight: 2 }).bindTooltip('Left store').addTo(layer.current);
     const lastFix = track[track.length - 1];
     L.circleMarker(pts[pts.length - 1], { radius: 9, color: '#fff', fillColor: '#dc3c3d', fillOpacity: 1, weight: 3 })
       .bindTooltip(`Latest fix · ${new Date(lastFix.ts).toLocaleTimeString()}${lastFix.speedKph ? ` · ${lastFix.speedKph} km/h` : ''}`, { permanent: true, direction: 'top', offset: [0, -8] })

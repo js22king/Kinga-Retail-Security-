@@ -25,6 +25,7 @@ export class Data extends Construct {
   readonly storeFeed: dynamodb.Table;
   readonly userPrefs: dynamodb.Table;
   readonly connections: dynamodb.Table;
+  readonly cameras: dynamodb.Table;
   readonly sightings: dynamodb.Table;
   readonly auditHeads: dynamodb.Table;
   readonly transfers: dynamodb.Table;
@@ -39,10 +40,18 @@ export class Data extends Construct {
   readonly deviceLogBucket: s3.Bucket;
   readonly firmwareBucket: s3.Bucket;
   readonly evidenceSigningKey: kms.Key;
+  /** Customer-managed AES-256 key for every table and bucket, rotated yearly. */
+  readonly dataKey: kms.Key;
 
   constructor(scope: Construct, id: string, props: DataProps) {
     super(scope, id);
     const removalPolicy = props.prod ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY;
+    // AES-256 at rest under a customer-managed KMS key (FIPS 140-3 validated HSMs), rotated yearly.
+    this.dataKey = new kms.Key(this, 'DataKey', {
+      description: 'Kinga data at rest: DynamoDB tables and S3 buckets (AES-256)',
+      enableKeyRotation: true,
+      removalPolicy: RemovalPolicy.RETAIN,
+    });
     const S = dynamodb.AttributeType.STRING;
     const N = dynamodb.AttributeType.NUMBER;
     const table = (name: string, pk: string, sk?: [string, dynamodb.AttributeType], ttl = false) =>
@@ -51,7 +60,8 @@ export class Data extends Construct {
         sortKey: sk ? { name: sk[0], type: sk[1] } : undefined,
         billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
         pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
-        encryption: dynamodb.TableEncryption.AWS_MANAGED,
+        encryption: dynamodb.TableEncryption.CUSTOMER_MANAGED,
+        encryptionKey: this.dataKey,
         timeToLiveAttribute: ttl ? 'expiresAt' : undefined,
         removalPolicy,
       });
@@ -86,6 +96,7 @@ export class Data extends Construct {
     this.storeFeed = table('StoreFeed', 'storeId', ['sk', S], true);
     this.userPrefs = table('UserPreferences', 'sub');
     this.connections = table('WsConnections', 'connectionId', undefined, true);
+    this.cameras = table('Cameras', 'storeId', ['cameraId', S]);
     this.connections.addGlobalSecondaryIndex({ indexName: 'OrgIndex', partitionKey: { name: 'orgId', type: S } });
     this.sightings = table('ModuleSightings', 'moduleId', ['gatewayId', S], true);
     this.transfers = table('Transfers', 'transferId');
@@ -103,7 +114,9 @@ export class Data extends Construct {
     const bucketBase: s3.BucketProps = {
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       enforceSSL: true,
-      encryption: s3.BucketEncryption.S3_MANAGED,
+      encryption: s3.BucketEncryption.KMS,
+      encryptionKey: this.dataKey,
+      bucketKeyEnabled: true,
       objectOwnership: s3.ObjectOwnership.BUCKET_OWNER_ENFORCED,
       removalPolicy,
       autoDeleteObjects: !props.prod,
@@ -126,7 +139,7 @@ export class Data extends Construct {
       autoDeleteObjects: false,
       versioned: true,
       objectLockEnabled: true,
-      objectLockDefaultRetention: props.prod ? s3.ObjectLockRetention.compliance(Duration.days(365)) : s3.ObjectLockRetention.governance(Duration.days(1)),
+      objectLockDefaultRetention: props.prod ? s3.ObjectLockRetention.compliance(Duration.days(7 * 365)) : s3.ObjectLockRetention.governance(Duration.days(1)),
     });
 
     this.inventoryBucket = new s3.Bucket(this, 'InventoryFiles', {
@@ -177,6 +190,7 @@ export class Data extends Construct {
       STORE_FEED_TABLE: this.storeFeed.tableName,
       USER_PREFS_TABLE: this.userPrefs.tableName,
       CONNECTIONS_TABLE: this.connections.tableName,
+      CAMERAS_TABLE: this.cameras.tableName,
       SIGHTINGS_TABLE: this.sightings.tableName,
       TOMBSTONES_TABLE: this.tombstones.tableName,
       BATTERY_HISTORY_TABLE: this.batteryHistory.tableName,

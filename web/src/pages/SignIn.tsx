@@ -43,7 +43,7 @@ export default function SignIn({ onSignedIn, error: initialError }: { onSignedIn
         {error && <div className="banner error" role="alert" style={{ margin: 0 }}>{error}</div>}
 
         {step.kind === 'password' && <>
-          <label className="field">Email<input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} autoFocus /></label>
+          <label className="field">Username or email<input type="text" autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} required value={email} onChange={(e) => setEmail(e.target.value)} autoFocus /></label>
           <label className="field">Password<input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} /></label>
         </>}
         {step.kind === 'newPassword' && (
@@ -57,7 +57,7 @@ export default function SignIn({ onSignedIn, error: initialError }: { onSignedIn
         {(step.kind === 'totp' || step.kind === 'mfaSetup') && (
           <label className="field">6-digit code<input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required value={code} onChange={(e) => setCode(e.target.value)} autoFocus /></label>
         )}
-        <button className="btn btn-gold" type="submit" disabled={busy}>{busy ? 'Please wait…' : step.kind === 'password' ? 'Continue' : 'Verify'}</button>
+        <button className="btn btn-primary" type="submit" disabled={busy}>{busy ? 'Please wait…' : step.kind === 'password' ? 'Continue' : 'Verify'}</button>
         {step.kind !== 'password' && <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setStep({ kind: 'password' }); setPassword(''); }}>Start over</button>}
         {legal && <details className="small muted"><summary style={{ cursor: 'pointer' }}>Legal notice</summary><p style={{ whiteSpace: 'pre-wrap' }}>{legal}</p></details>}
       </form>

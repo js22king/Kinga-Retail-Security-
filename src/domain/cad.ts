@@ -11,8 +11,8 @@ import type { StoreRecord } from './store.js';
  *    relying on direct import.
  *  - `text`: a fixed-order plain-text log for agencies that paste or fax into CAD.
  *
- * Only data a committed (Stolen) incident may share is included: no faces, no bystanders, and a
- * subject identity only if a monitor confirmed a watchlist match (later slice).
+ * Only data a committed (Stolen) incident may share is included: no faces, no bystanders and
+ * no subject identity: Kinga does no facial recognition and keeps no watchlists.
  */
 
 export interface CadInput {

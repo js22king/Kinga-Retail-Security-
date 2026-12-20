@@ -52,7 +52,7 @@ export default function AlertCenter() {
   return (
     <>
       {perm === 'default' && (
-        <button className="btn btn-sm btn-gold alert-enable" onClick={async () => setPerm(await Notification.requestPermission())}>
+        <button className="btn btn-sm btn-primary alert-enable" onClick={async () => setPerm(await Notification.requestPermission())}>
           Enable silent desktop alerts
         </button>
       )}
@@ -78,7 +78,7 @@ export default function AlertCenter() {
             </div>
             <div style={{ marginTop: 6 }}>{t.incident.item?.description ?? `Module ${t.incident.moduleId}`}</div>
             <div className="small muted">{t.incident.storeName} · {t.incident.zone} · {TRIGGER_LABEL[t.incident.trigger as keyof typeof TRIGGER_LABEL] ?? t.incident.trigger}</div>
-            <Link to={`/incidents/${t.incident.id}`} className="btn btn-sm btn-gold" style={{ marginTop: 10 }} onClick={() => dismiss(t.key)}>Open incident</Link>
+            <Link to={`/incidents/${t.incident.id}`} className="btn btn-sm btn-primary" style={{ marginTop: 10 }} onClick={() => dismiss(t.key)}>Open incident</Link>
           </div>
         ))}
       </div>

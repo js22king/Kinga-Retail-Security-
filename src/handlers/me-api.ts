@@ -4,20 +4,25 @@ import { tables } from '../lib/env.js';
 import { queryAll } from '../lib/ddb-util.js';
 import { HttpError, body, json, pathParam, router } from '../lib/http.js';
 import { DEFAULT_PREFERENCES, mergePreferences, PreferencesError, type NotificationPreferences } from '../domain/preferences.js';
-import { canAccessOrg, canAccessStore, hasPermission } from '../domain/rbac.js';
+import { canAccessOrg, canAccessStore, clearanceOf, hasPermission } from '../domain/rbac.js';
+import { SESSION_RULES } from '../domain/session-policy.js';
 import type { IncidentRecord } from '../domain/incident.js';
 import type { StoreRecord } from '../domain/store.js';
 
 /**
  * Per-user settings and the evidence locker list.
  *
- *   GET /me                              who am I: roles, org, stores
+ *   GET /me                              who am I: roles, org, stores, clearance and its session rule
  *   GET /me/preferences                  notification preferences (defaults if never set)
  *   PUT /me/preferences                  partial update
  *   GET /orgs/{orgId}/evidence?storeId=  committed cases: manifest hash, file and clip counts, retention, CAD status
  */
 export const handler = router({
-  'GET /me': async (_event, p) => json(200, { sub: p.sub, orgId: p.orgId ?? null, roles: p.roles, stores: p.stores }),
+  'GET /me': async (_event, p) => {
+    const clearance = clearanceOf(p.roles) ?? null;
+    // The app uses the session rule to require passkey enrolment (L4, L5) and to sign out when idle.
+    return json(200, { sub: p.sub, orgId: p.orgId ?? null, roles: p.roles, stores: p.stores, clearance, session: clearance ? SESSION_RULES[clearance] : null });
+  },
 
   'GET /me/preferences': async (_event, p) => json(200, await load(p.sub)),
 
