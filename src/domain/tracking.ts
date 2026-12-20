@@ -292,8 +292,8 @@ export interface BacktrackResult {
 /**
  * Retrogressive tracking. From the earliest known point (the lock, or the earliest backtracked
  * point), repeatedly find the best earlier detection that matches the subject's signature and is
- * reachable in the time available, preferring the same or neighbouring cameras. Stops at an
- * entrance or parking zone, or when nothing matches. Then, if the earliest point is in the lot,
+ * reachable in the time available, preferring the same or neighbouring cameras. Walks past the
+ * entrance into the parking lot when lot cameras exist, and stops in the lot or when nothing matches. Then, if the earliest point is in the lot,
  * attach the vehicle the subject came from: the vehicle detection on the same camera shortly
  * before they first appear, within 15 m.
  *
@@ -360,9 +360,10 @@ export function backtrack(prev: SubjectTrack, buffered: readonly Detection[], ct
   return { track, added, complete: complete || kind !== 'unknown' };
 }
 
+/** The search keeps going past the door into the lot; it only stops early once the subject is in the lot. */
 function isEntry(p: TrackPoint, map: CameraMap): boolean {
   const z = p.zoneId ? map.zones.find((x) => x.zoneId === p.zoneId) : undefined;
-  return z?.kind === 'entrance' || z?.kind === 'parking';
+  return z?.kind === 'parking';
 }
 
 /** Full path oldest first: backtracked points, then live points. */
