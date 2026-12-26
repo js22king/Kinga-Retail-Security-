@@ -13,7 +13,7 @@ const RANK = { low: 0, medium: 1, high: 2, critical: 3 } as const;
 
 export interface AlertEvent { incident: Incident; reason: 'new' | 'escalated' }
 /** A pushed event that isn't an incident (Battery Low, Transfer Overdue, ...). */
-export interface Notice { type: string; text: string; storeId?: string; at: string }
+export interface Notice { type: string; text: string; storeId?: string; at: string; incidentId?: string; urgent?: boolean }
 export type LiveStatus = 'live' | 'polling' | 'reconnecting';
 
 interface PushMessage { type: string; source: string; at: string; detail?: Record<string, unknown> }
@@ -23,8 +23,16 @@ function noticeText(m: PushMessage): string {
   if (m.type === 'Battery Low') return `Battery low on ${d.moduleId ?? 'a module'}${d.batteryPct !== undefined ? ` (${d.batteryPct}%)` : ''}`;
   if (m.type === 'Transfer Overdue') return `Transfer ${d.transferId ?? ''} is overdue`.replace('  ', ' ');
   if (m.type === 'Transfer Module Misrouted') return `Module ${d.moduleId ?? ''} on transfer ${d.transferId ?? ''} was seen at the wrong store`;
+  if (m.type === 'Alarm Alert') return `${d.escalation ? 'Escalated: ' : ''}alarm in ${d.zone ?? 'the store'}. AI is tracking the subject on camera ${d.primaryCameraId ?? ''}. Watch live.`.replace(' .', '.');
+  if (m.type === 'Keep Distance Notice') return `Security alert in ${d.zone ?? 'the store'}. Do not approach or follow anyone. Keep your distance.`;
+  if (m.type === 'Geofence Approach') return `Subject is ${d.distanceM} m from ${d.zone}${d.primaryCameraId ? ` (camera ${d.primaryCameraId})` : ''}`;
+  if (m.type === 'Geofence Breach') return `Subject entered ${d.zone}${d.primaryCameraId ? ` (camera ${d.primaryCameraId})` : ''}`;
+  if (m.type === 'Backtrack Complete') return `Path traced back to the ${d.entryKind === 'parking' ? 'parking lot' : d.entryKind === 'entrance' ? 'entrance' : 'earliest sighting'}${d.vehicleFound ? ', vehicle found' : ''}`;
   return m.type;
 }
+const URGENT = new Set(['Alarm Alert', 'Geofence Breach', 'Keep Distance Notice']);
+/** Incident events that are notices in their own right (the rest just refresh the incident list). */
+const INCIDENT_NOTICES = new Set(['Alarm Alert', 'Keep Distance Notice', 'Geofence Approach', 'Geofence Breach', 'Backtrack Complete']);
 
 /** Opens the push socket; reconnects with a fresh token and backoff. Returns a closer. */
 function connectPush(onMessage: (m: PushMessage) => void, onStatus: (s: LiveStatus) => void): () => void {
@@ -93,8 +101,11 @@ export function subscribeIncidents(
   const stopPush = connectPush((m) => {
     const sid = m.detail?.storeId as string | undefined;
     if (sid && !storeIds.includes(sid)) return;
-    if (m.source === 'kinga.incidents') tick();
-    else onNotice?.({ type: m.type, text: noticeText(m), storeId: sid, at: m.at });
+    if (m.source === 'kinga.incidents') {
+      if (m.type === 'Track Updated') return;
+      tick();
+      if (INCIDENT_NOTICES.has(m.type)) onNotice?.({ type: m.type, text: noticeText(m), storeId: sid, at: m.at, incidentId: m.detail?.incidentId as string | undefined, urgent: URGENT.has(m.type) });
+    } else onNotice?.({ type: m.type, text: noticeText(m), storeId: sid, at: m.at });
   }, (s) => { live = s === 'live'; onStatus?.(s); });
 
   const wake = () => { if (!document.hidden) tick(); };

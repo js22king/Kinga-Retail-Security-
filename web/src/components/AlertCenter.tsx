@@ -41,7 +41,13 @@ export default function AlertCenter() {
     }, (notice) => {
       const key = `${notice.type}-${notice.at}`;
       setToasts((t) => [{ key, notice } as Toast, ...t].slice(0, 4));
-      timers.current.set(key, setTimeout(() => setToasts((t) => t.filter((x) => x.key !== key)), 15000));
+      // Alarm pop-ups and breaches stay until dismissed (silent: vibration only, never sound).
+      if (notice.urgent) { try { navigator.vibrate?.([80, 60, 80]); } catch { /* unsupported */ } }
+      else timers.current.set(key, setTimeout(() => setToasts((t) => t.filter((x) => x.key !== key)), 15000));
+      if (notice.urgent && notice.incidentId && 'Notification' in window && Notification.permission === 'granted' && document.hidden) {
+        const n = new Notification(notice.type, { body: notice.text, tag: `${notice.incidentId}-${notice.type}`, silent: true, requireInteraction: true });
+        n.onclick = () => { window.focus(); nav(`/incidents/${notice.incidentId}#tracking`); n.close(); };
+      }
     }, setStatus);
     const t = timers.current;
     return () => { stop(); t.forEach(clearTimeout); document.title = base; };
@@ -63,12 +69,15 @@ export default function AlertCenter() {
       )}
       <div className="toasts" role="region" aria-live="assertive" aria-label="Live alerts">
         {toasts.map((t) => t.notice ? (
-          <div key={t.key} className="toast">
+          <div key={t.key} className={`toast ${t.notice.urgent ? 'toast-critical' : ''}`}>
             <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
-              <strong>{t.notice.type}</strong>
+              <span className="row" style={{ gap: 8 }}>{t.notice.urgent && <span className="pulse" aria-hidden />}<strong>{t.notice.type}</strong></span>
               <button className="btn btn-sm btn-ghost icon-btn" aria-label="Dismiss" onClick={() => dismiss(t.key)}><IconX width={16} /></button>
             </div>
             <div className="small muted">{t.notice.text}</div>
+            {t.notice.incidentId && t.notice.type !== 'Keep Distance Notice' && (
+              <Link to={`/incidents/${t.notice.incidentId}#tracking`} className="btn btn-sm btn-gold" style={{ marginTop: 10 }} onClick={() => dismiss(t.key)}>Watch live</Link>
+            )}
           </div>
         ) : (
           <div key={t.key} className={`toast ${t.incident.severity === 'critical' ? 'toast-critical' : ''}`}>
@@ -78,7 +87,7 @@ export default function AlertCenter() {
             </div>
             <div style={{ marginTop: 6 }}>{t.incident.item?.description ?? `Module ${t.incident.moduleId}`}</div>
             <div className="small muted">{t.incident.storeName} · {t.incident.zone} · {TRIGGER_LABEL[t.incident.trigger as keyof typeof TRIGGER_LABEL] ?? t.incident.trigger}</div>
-            <Link to={`/incidents/${t.incident.id}`} className="btn btn-sm btn-gold" style={{ marginTop: 10 }} onClick={() => dismiss(t.key)}>Open incident</Link>
+            <Link to={`/incidents/${t.incident.id}#tracking`} className="btn btn-sm btn-gold" style={{ marginTop: 10 }} onClick={() => dismiss(t.key)}>Watch live</Link>
           </div>
         ))}
       </div>
