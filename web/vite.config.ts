@@ -7,6 +7,8 @@ export default defineConfig({
   // amazon-cognito-identity-js expects Node's `global`.
   define: { global: 'globalThis' },
   server: {
+    // The editor imports the backend's pure domain code from ../src/domain.
+    fs: { allow: ['..'] },
     proxy: process.env.API_PROXY ? { '/api': process.env.API_PROXY } : undefined,
   },
 });

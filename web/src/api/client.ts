@@ -50,6 +50,8 @@ async function http<T>(method: string, path: string, body?: unknown): Promise<T>
 const get = <T,>(p: string) => http<T>('GET', p);
 const post = <T,>(p: string, b?: unknown) => http<T>('POST', p, b ?? {});
 const enc = encodeURIComponent;
+/** Shared with feature clients (api/spatial.ts). */
+export { http, get, post, enc };
 const iso = (t?: number | string) => (t === undefined ? undefined : typeof t === 'number' ? new Date(t).toISOString() : t);
 const store = (id: string) => storeNames.get(id) ?? id;
 const months = (days?: number) => (days === undefined ? 0 : Math.round(days / 30.4));
