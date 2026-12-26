@@ -18,6 +18,8 @@ export const tables = {
   get sightings() { return env('SIGHTINGS_TABLE'); },
   get userPrefs() { return env('USER_PREFS_TABLE'); },
   get cameras() { return env('CAMERAS_TABLE'); },
+  get tracks() { return env('TRACKS_TABLE'); },
+  get viewers() { return env('VIEWER_SESSIONS_TABLE'); },
   get connections() { return env('CONNECTIONS_TABLE'); },
   get devices() { return env('DEVICES_TABLE'); },
   get inventory() { return env('INVENTORY_TABLE'); },
