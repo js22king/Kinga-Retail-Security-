@@ -25,3 +25,19 @@ export async function saveStoreField(storeId: string, field: 'cameraMap' | 'shif
     ExpressionAttributeValues: { ':v': value, ':t': Date.now() },
   }));
 }
+
+import { estimatePosition, type GatewayPlacement, type Sighting, type FloorPoint } from '../domain/location.js';
+import type { GatewayRecord } from '../domain/analytics.js';
+
+/** A module's current floor position from its recent gateway sightings, if any. */
+export async function modulePosition(storeId: string, moduleId: string, now = Date.now()): Promise<FloorPoint | undefined> {
+  const [gateways, sightings] = await Promise.all([
+    queryAll<GatewayRecord>({ TableName: tables.gateways, IndexName: 'StoreIndex', KeyConditionExpression: 'storeId = :s', ExpressionAttributeValues: { ':s': storeId } }),
+    queryAll<Sighting>({ TableName: tables.sightings, KeyConditionExpression: 'moduleId = :m', ExpressionAttributeValues: { ':m': moduleId } }),
+  ]);
+  const placements = new Map<string, GatewayPlacement>(
+    gateways.filter((g) => g.x !== undefined && g.y !== undefined).map((g) => [g.gatewayId, { gatewayId: g.gatewayId, x: g.x!, y: g.y!, floor: g.floor, zone: g.zone }]),
+  );
+  const est = estimatePosition(sightings, placements, now);
+  return est ? { x: est.x, y: est.y, floor: est.floor } : undefined;
+}
