@@ -54,7 +54,7 @@ function CaseCard({ c }: { c: EvidenceCase }) {
       )}
       {c.retentionUntil && <div className="small muted">Locked until {new Date(c.retentionUntil).toLocaleDateString()}{c.legalHold ? ' · legal hold' : ''}</div>}
       <div className="row" style={{ marginTop: 14 }}>
-        <button className="btn btn-sm btn-gold" disabled={!!busy} onClick={() => exportCad('eido')}><IconDownload width={16} />{busy === 'eido' ? 'Generating…' : 'CAD package'}</button>
+        <button className="btn btn-sm btn-primary" disabled={!!busy} onClick={() => exportCad('eido')}><IconDownload width={16} />{busy === 'eido' ? 'Generating…' : 'CAD package'}</button>
         <button className="btn btn-sm" disabled={!!busy} onClick={() => exportCad('text')}>{busy === 'text' ? 'Generating…' : 'Text summary'}</button>
         <button className="btn btn-sm btn-ghost" aria-expanded={showLog} onClick={toggleLog}>Transfer log</button>
       </div>

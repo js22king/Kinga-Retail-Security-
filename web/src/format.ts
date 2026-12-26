@@ -22,7 +22,7 @@ export const SEVERITY: Record<Severity, { label: string; color: string; icon: st
   critical: { label: 'Critical', color: 'var(--critical)', icon: '◆' },
   high: { label: 'High', color: 'var(--serious)', icon: '▲' },
   medium: { label: 'Medium', color: 'var(--warning)', icon: '●' },
-  low: { label: 'Low', color: 'var(--good)', icon: '○' },
+  low: { label: 'Low', color: 'var(--info)', icon: '○' },
 };
 
 export const STATE_LABEL: Record<IncidentState, string> = {

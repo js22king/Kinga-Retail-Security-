@@ -6,7 +6,7 @@ import { idToken } from '../auth';
 import type {
   AnalyticsOverview, CadStatus, Gateway, Handoff, Incident, IncidentAction, IncidentState, InventoryItem, ItemTaken,
   Module, Org, RecoveredAsset, Role, Severity, Store, StoreSettings, UploadPreview, User, UserAudit,
-  Custody, EvidenceCase, FeedEvent, FloorPlan, NotificationPrefs, SystemHealth,
+  Custody, EvidenceCase, FeedEvent, FloorPlan, NotificationPrefs, SystemHealth, Camera, CameraList,
 } from './types';
 
 const BASE = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '');
@@ -43,7 +43,7 @@ async function http<T>(method: string, path: string, body?: unknown): Promise<T>
       if (Array.isArray(j.problems)) msg += ': ' + j.problems.map((p: { moduleId: string; error: string }) => `${p.moduleId} ${p.error}`).join('; ');
     } catch { /* not JSON */ }
     if (res.status === 409 && msg.startsWith('409')) msg = 'Someone else already decided this, or the decision window closed. Refresh to see the latest state.';
-    throw new Error(msg);
+    throw Object.assign(new Error(msg), { status: res.status });
   }
   return res.status === 204 ? (undefined as T) : res.json();
 }
@@ -286,6 +286,20 @@ export const api = {
   },
 
   /* ---- Routes from the backend's second PR (store map, feed, CAD, custody). ---- */
+  /** GET /stores/{id}/cameras (backend PR 9). A 404 (route not deployed yet) reports the feed as unavailable. */
+  cameras: async (storeIds: string[]): Promise<CameraList> => {
+    if (usingMock) return mock.cameras();
+    try {
+      const cameras = await acrossStores<Camera>(storeIds, (s) => `/stores/${enc(s)}/cameras`, (b, s) => (b.cameras ?? []).map((c: any) => ({
+        id: c.cameraId ?? c.id, name: c.name ?? c.cameraId, storeId: s, storeName: store(s), zone: c.zone ?? '',
+        status: c.status === 'live' || c.status === 'offline' ? c.status : 'dormant', incidentId: c.incidentId, hlsUrl: c.hlsUrl, expiresAt: iso(c.expiresAt),
+      })));
+      return { cameras, available: true };
+    } catch (e) {
+      if ([403, 404].includes((e as { status?: number }).status ?? 0)) return { cameras: [], available: false };
+      throw e;
+    }
+  },
   feed: async (storeIds: string[]): Promise<FeedEvent[]> => {
     if (usingMock) return mock.feed();
     const since = Date.now() - 6 * 3600_000;

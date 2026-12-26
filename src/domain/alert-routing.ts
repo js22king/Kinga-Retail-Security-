@@ -72,7 +72,7 @@ export function onShift(s: ShiftEntry, at: number, timeZone: string): boolean {
   return (s.days.includes(day) && minute >= start) || (s.days.includes(yesterday) && minute < end);
 }
 
-const VIEW_ROLES: ReadonlySet<Role> = new Set(['monitor', 'org_admin', 'store_manager', 'regional_manager', 'security_admin']);
+const VIEW_ROLES: ReadonlySet<Role> = new Set(['monitor', 'org_admin', 'store_manager', 'regional_manager']);
 const isViewer = (p: Principal) => p.roles.some((r) => VIEW_ROLES.has(r)) && hasPermission(p, 'incident:read');
 const isFloorStaff = (p: Principal) => p.roles.includes('staff') && !isViewer(p);
 

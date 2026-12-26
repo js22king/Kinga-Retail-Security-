@@ -159,7 +159,23 @@ export interface IncidentRecord {
   committed?: boolean;
   outcome?: PurgeOutcome | 'stolen' | 'recovered' | 'closed';
   stolen?: { reason: string; itemsTaken: ItemTaken[]; actor: string; at: number };
+  /** Signal-loss response state (shielding or jamming). Appearance-only, deleted with the incident. */
+  signalLoss?: SignalLossState;
   version: number;
+}
+
+export interface SignalLossState {
+  kind: 'tag_shielded' | 'possible_jamming';
+  moduleId: string;
+  lastBeaconAt: number;
+  position?: { x: number; y: number; floor?: number; accuracyM: number; zone?: string };
+  cameraIds: string[];
+  window: { start: number; end: number };
+  /** pending until the recorded-CCTV review reports back. */
+  cause: 'pending' | 'concealment_seen' | 'person_present_unclear' | 'no_one_present' | 'recording_unavailable';
+  label?: string;
+  overriddenBy?: string;
+  timeline: { at: number; text: string }[];
 }
 
 export interface IncidentTimers {

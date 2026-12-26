@@ -26,6 +26,7 @@ const NEEDS: Record<string, Permission> = {
   'kinga.incidents': 'incident:read',
   'kinga.modules': 'module:read',
   'kinga.transfers': 'store:read',
+  'kinga.gateways': 'store:read',
 };
 
 /**

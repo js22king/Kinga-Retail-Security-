@@ -33,7 +33,7 @@ export default function AlertCenter() {
           body: `${e.incident.storeName} · ${e.incident.zone} · ${TRIGGER_LABEL[e.incident.trigger as keyof typeof TRIGGER_LABEL] ?? e.incident.trigger}`,
           tag: e.incident.id, silent: true, requireInteraction: e.incident.severity === 'critical',
         });
-        n.onclick = () => { window.focus(); nav(`/incidents/${e.incident.id}`); n.close(); };
+        n.onclick = () => { window.focus(); nav(`/track/${e.incident.id}`); n.close(); };
       }
     }, (list) => {
       const n = list.filter((i) => !i.acknowledged && ['open', 'identifying', 'tracking'].includes(i.state)).length;
@@ -46,7 +46,7 @@ export default function AlertCenter() {
       else timers.current.set(key, setTimeout(() => setToasts((t) => t.filter((x) => x.key !== key)), 15000));
       if (notice.urgent && notice.incidentId && 'Notification' in window && Notification.permission === 'granted' && document.hidden) {
         const n = new Notification(notice.type, { body: notice.text, tag: `${notice.incidentId}-${notice.type}`, silent: true, requireInteraction: true });
-        n.onclick = () => { window.focus(); nav(`/incidents/${notice.incidentId}#tracking`); n.close(); };
+        n.onclick = () => { window.focus(); nav(`/track/${notice.incidentId}`); n.close(); };
       }
     }, setStatus);
     const t = timers.current;
@@ -58,7 +58,7 @@ export default function AlertCenter() {
   return (
     <>
       {perm === 'default' && (
-        <button className="btn btn-sm btn-gold alert-enable" onClick={async () => setPerm(await Notification.requestPermission())}>
+        <button className="btn btn-sm btn-primary alert-enable" onClick={async () => setPerm(await Notification.requestPermission())}>
           Enable silent desktop alerts
         </button>
       )}
@@ -76,7 +76,7 @@ export default function AlertCenter() {
             </div>
             <div className="small muted">{t.notice.text}</div>
             {t.notice.incidentId && t.notice.type !== 'Keep Distance Notice' && (
-              <Link to={`/incidents/${t.notice.incidentId}#tracking`} className="btn btn-sm btn-gold" style={{ marginTop: 10 }} onClick={() => dismiss(t.key)}>Watch live</Link>
+              <Link to={`/track/${t.notice.incidentId}`} className="btn btn-sm btn-primary" style={{ marginTop: 10 }} onClick={() => dismiss(t.key)}>Watch live</Link>
             )}
           </div>
         ) : (
@@ -87,7 +87,7 @@ export default function AlertCenter() {
             </div>
             <div style={{ marginTop: 6 }}>{t.incident.item?.description ?? `Module ${t.incident.moduleId}`}</div>
             <div className="small muted">{t.incident.storeName} · {t.incident.zone} · {TRIGGER_LABEL[t.incident.trigger as keyof typeof TRIGGER_LABEL] ?? t.incident.trigger}</div>
-            <Link to={`/incidents/${t.incident.id}#tracking`} className="btn btn-sm btn-gold" style={{ marginTop: 10 }} onClick={() => dismiss(t.key)}>Watch live</Link>
+            <Link to={`/track/${t.incident.id}`} className="btn btn-sm btn-primary" style={{ marginTop: 10 }} onClick={() => dismiss(t.key)}>Watch live</Link>
           </div>
         ))}
       </div>

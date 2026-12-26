@@ -88,7 +88,7 @@ export const handler = router({
 });
 
 /** Roles that may open video. Floor staff only ever get the keep-distance notice. */
-const VIDEO_ROLES = new Set(['monitor', 'org_admin', 'store_manager', 'regional_manager', 'security_admin', 'police']);
+const VIDEO_ROLES = new Set(['monitor', 'org_admin', 'store_manager', 'regional_manager', 'police']);
 const canWatch = (p: Principal) => p.roles.some((r) => VIDEO_ROLES.has(r));
 const canSeePlate = (p: Principal) => p.roles.includes('monitor') || p.roles.includes('police') || p.roles.includes('org_admin');
 

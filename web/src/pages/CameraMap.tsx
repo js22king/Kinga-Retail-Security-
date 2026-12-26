@@ -8,7 +8,7 @@ import StorePicker from '../components/StorePicker';
 export const ZONE_COLOR: Record<ZoneKind, string> = {
   sales: 'var(--surface-1)', stockroom: 'color-mix(in srgb, var(--text-muted) 18%, var(--surface-1))', entrance: 'color-mix(in srgb, var(--good) 18%, var(--surface-1))',
   exit: 'color-mix(in srgb, var(--critical) 18%, var(--surface-1))', parking: 'color-mix(in srgb, var(--text-muted) 10%, var(--surface-2))',
-  restricted: 'color-mix(in srgb, var(--critical) 12%, var(--surface-1))', geofence: 'color-mix(in srgb, var(--gold) 14%, var(--surface-1))', other: 'var(--surface-1)',
+  restricted: 'color-mix(in srgb, var(--critical) 12%, var(--surface-1))', geofence: 'color-mix(in srgb, var(--accent) 14%, var(--surface-1))', other: 'var(--surface-1)',
 };
 const SOURCE_LABEL = { store: 'Store camera', owner: 'Property owner', third_party: 'Third party' } as const;
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -107,12 +107,12 @@ export default function CameraMap() {
           <Card className="span-8" title="Store layout and coverage" sub={`${cams.filter((c) => c.placement).length}/${cams.length} cameras placed · drag a camera to move it, drag the handle at the end of its beam to aim it`}
             action={editable && <div className="row" style={{ gap: 6 }}>
               <button className="btn btn-sm" disabled={busy} onClick={() => runAuto(false)}>Auto setup</button>
-              <button className="btn btn-sm btn-gold" disabled={busy || !dirty.size} onClick={save}>{dirty.size ? `Save ${dirty.size} change${dirty.size > 1 ? 's' : ''}` : 'Saved'}</button>
+              <button className="btn btn-sm btn-primary" disabled={busy || !dirty.size} onClick={save}>{dirty.size ? `Save ${dirty.size} change${dirty.size > 1 ? 's' : ''}` : 'Saved'}</button>
             </div>}>
             {auto && (
               <div className="banner">
                 <span style={{ flex: 1 }}>Auto setup preview: {auto.suggestions.length} camera{auto.suggestions.length === 1 ? '' : 's'} re-aimed (dashed). Cameras you set by hand stay as they are.{auto.gaps.length ? ` Still thin: ${auto.gaps.map((g) => `${g.name} ${g.coveredPct}%`).join(', ')}; a camera at the marked spot would help.` : ' Every zone is at least 60% covered.'}</span>
-                <button className="btn btn-sm btn-gold" disabled={busy} onClick={() => runAuto(true)}>Apply</button>
+                <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => runAuto(true)}>Apply</button>
                 <button className="btn btn-sm btn-ghost" onClick={() => setAuto(null)}>Discard</button>
               </div>
             )}
@@ -136,7 +136,7 @@ export default function CameraMap() {
                 return (
                   <g key={c.cameraId} className={`cam ${on ? 'on' : ''} ${picked >= 0 ? 'picked' : ''} ${c.source !== 'store' ? 'external' : ''}`}>
                     <radialGradient id={`beam-${c.cameraId}`} cx={p.x} cy={p.y} r={p.rangeM} gradientUnits="userSpaceOnUse">
-                      <stop offset="0" stopColor="var(--gold)" stopOpacity={on ? 0.55 : 0.4} /><stop offset="1" stopColor="var(--gold)" stopOpacity="0.04" />
+                      <stop offset="0" stopColor="var(--accent)" stopOpacity={on ? 0.55 : 0.4} /><stop offset="1" stopColor="var(--accent)" stopOpacity="0.04" />
                     </radialGradient>
                     <polygon points={pts(beamPolygon(p))} fill={`url(#beam-${c.cameraId})`} className={`beam ${previewed ? 'preview' : ''}`} />
                     {on && editable && p.fovDeg < 360 && <circle cx={tip.x} cy={tip.y} r={0.9} className="aim" onPointerDown={(e) => { e.stopPropagation(); drag.current = { id: c.cameraId, mode: 'aim' }; }} />}
@@ -148,11 +148,11 @@ export default function CameraMap() {
               {auto?.gaps.map((g) => <circle key={g.zoneId} cx={g.suggestedPoint.x} cy={g.suggestedPoint.y} r={1.2} className="gap-mark"><title>Add a camera near here for {g.name}</title></circle>)}
             </svg>
             <div className="legend">
-              <span><i style={{ background: 'var(--gold)', opacity: 0.5 }} />Camera beam (field of view)</span>
+              <span><i style={{ background: 'var(--accent)', opacity: 0.5 }} />Camera beam (field of view)</span>
               <span><i style={{ background: ZONE_COLOR.entrance }} />Entrance</span>
               <span><i style={{ background: ZONE_COLOR.exit }} />Exit / restricted (geofenced)</span>
               <span><i style={{ background: ZONE_COLOR.parking }} />Parking lot</span>
-              <span><i style={{ border: '2px dashed var(--info, #4aa3ff)', background: 'transparent' }} />Owner or third-party camera</span>
+              <span><i style={{ border: '2px dashed var(--info)', background: 'transparent' }} />Owner or third-party camera</span>
             </div>
           </Card>
 
@@ -166,7 +166,7 @@ export default function CameraMap() {
                     {cams.map((c) => (
                       <button key={c.cameraId} className="list-item" style={{ font: 'inherit', color: 'inherit', textAlign: 'left', cursor: 'pointer' }} onClick={() => setSelected(c.cameraId)}>
                         <span style={{ flex: 1 }}><strong>{c.name}</strong><div className="small muted"><span className="mono">{c.cameraId}</span> · {c.placement ? `${c.placement.fovDeg}° · ${c.placement.rangeM} m${c.placement.setBy === 'auto' ? ' · auto' : ''}` : 'not placed yet'}</div></span>
-                        {c.source !== 'store' && <StatusChip color={c.source === 'third_party' && !c.shareConsent ? 'var(--text-muted)' : 'var(--gold)'} label={c.source === 'owner' ? 'Owner' : c.shareConsent ? 'Shared' : 'No consent'} />}
+                        {c.source !== 'store' && <StatusChip color={c.source === 'third_party' && !c.shareConsent ? 'var(--text-muted)' : 'var(--accent)'} label={c.source === 'owner' ? 'Owner' : c.shareConsent ? 'Shared' : 'No consent'} />}
                       </button>
                     ))}
                   </div>
@@ -190,7 +190,7 @@ export default function CameraMap() {
                     <div className="row" style={{ justifyContent: 'space-between' }}><strong>{r.name}</strong><span className="small mono">{r.coveredPct}% · {r.overlapPct}%</span></div>
                     <div className="seg-bar" style={{ height: 6, marginTop: 6 }}>
                       <div style={{ width: `${r.overlapPct}%`, background: 'var(--good)' }} />
-                      <div style={{ width: `${r.coveredPct - r.overlapPct}%`, background: 'var(--gold)' }} />
+                      <div style={{ width: `${r.coveredPct - r.overlapPct}%`, background: 'var(--accent)' }} />
                       <div style={{ flex: 1, background: 'var(--surface-3)' }} />
                     </div>
                   </div>
@@ -268,7 +268,7 @@ function AlertRoster({ storeId, editable }: { storeId: string; editable: boolean
       <Card className="span-7" title="Alert roster" sub="Who is on shift for this store (store's local time). On-shift monitors and managers get the alarm at once; floor staff only get a silent keep-your-distance notice."
         action={editable && <div className="row" style={{ gap: 6 }}>
           <button className="btn btn-sm" onClick={() => { setShifts((s) => [...(s ?? []), { shiftId: `shift-${Date.now()}`, sub: '', days: [1, 2, 3, 4, 5], start: '09:00', end: '17:00' }]); setSaved(false); }}>Add shift</button>
-          <button className="btn btn-sm btn-gold" disabled={saved} onClick={save}>{saved ? 'Saved' : 'Save roster'}</button>
+          <button className="btn btn-sm btn-primary" disabled={saved} onClick={save}>{saved ? 'Saved' : 'Save roster'}</button>
         </div>}>
         <ErrorBanner error={err} />
         {!shifts ? <Loading /> : (
@@ -280,7 +280,7 @@ function AlertRoster({ storeId, editable }: { storeId: string; editable: boolean
                   onChange={(e) => edit(i, { displayName: e.target.value, sub: s.sub || e.target.value })} />
                 <span className="row" style={{ gap: 2 }}>
                   {DAYS.map((d, k) => (
-                    <button key={d} type="button" className={`btn btn-sm ${s.days.includes(k) ? 'btn-gold' : 'btn-ghost'}`} style={{ minWidth: 34, padding: '0 4px' }} disabled={!editable}
+                    <button key={d} type="button" className={`btn btn-sm ${s.days.includes(k) ? 'btn-primary' : 'btn-ghost'}`} style={{ minWidth: 34, padding: '0 4px' }} disabled={!editable}
                       onClick={() => edit(i, { days: s.days.includes(k) ? s.days.filter((x) => x !== k) : [...s.days, k].sort() })}>{d[0]}</button>
                   ))}
                 </span>

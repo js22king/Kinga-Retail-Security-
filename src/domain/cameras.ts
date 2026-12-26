@@ -21,6 +21,10 @@ export interface CameraRecord {
   /** Zone ids this camera covers, derived from its placement (kept for the zone-based camera wall). */
   coveredZones?: string[];
   updatedAt?: number;
+  /** Older, simpler FOV field used by signal-loss review; `placement` supersedes it (same shape). */
+  cone?: { x: number; y: number; floor?: number; headingDeg: number; fovDeg: number; rangeM: number };
+  /** True when the store NVR/VMS or edge box can serve recorded footage for this camera. */
+  recordingAvailable?: boolean;
 }
 
 export type CameraStatus = 'dormant' | 'live' | 'offline';

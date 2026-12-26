@@ -8,7 +8,7 @@ import StorePicker from '../components/StorePicker';
 
 type PlanModule = FloorPlan['modules'][number];
 const STATUS_COLOR: Record<PlanModule['status'], string> = {
-  armed: 'var(--gold)', tracking: 'var(--critical)', available: 'var(--good)', inactive: 'var(--text-muted)',
+  armed: 'var(--accent)', tracking: 'var(--critical)', available: 'var(--good)', inactive: 'var(--text-muted)',
 };
 const STATUS_LABEL: Record<PlanModule['status'], string> = { armed: 'Armed', tracking: 'In incident', available: 'Available', inactive: 'Offline' };
 
@@ -54,7 +54,7 @@ export default function StoreMap() {
           <div className="list" style={{ marginTop: 10 }}>
             {q && matches.length === 0 && <div className="empty small">No tagged item matches.</div>}
             {matches.map((m) => (
-              <button key={m.moduleId} className="list-item" disabled={!m.placed} style={{ cursor: m.placed ? 'pointer' : 'default', font: 'inherit', color: 'inherit', textAlign: 'left', borderColor: selected === m.moduleId ? 'var(--gold)' : undefined }} onClick={() => setSelected(m.moduleId)}>
+              <button key={m.moduleId} className="list-item" disabled={!m.placed} style={{ cursor: m.placed ? 'pointer' : 'default', font: 'inherit', color: 'inherit', textAlign: 'left', borderColor: selected === m.moduleId ? 'var(--accent)' : undefined }} onClick={() => setSelected(m.moduleId)}>
                 <span style={{ flex: 1 }}><strong>{m.description ?? 'Unassigned module'}</strong><div className="small muted"><span className="mono">{m.moduleId}</span> · {m.zone}</div></span>
                 <StatusChip color={STATUS_COLOR[m.status]} label={STATUS_LABEL[m.status]} />
               </button>
@@ -85,12 +85,12 @@ export default function StoreMap() {
                 ))}
                 {layers.perimeter && <polygon className="perimeter" points={plan.perimeter.map((p) => p.join(',')).join(' ')} />}
                 {plan.exits.map((e) => (
-                  <g key={e.id}><rect x={e.x - 8} y={e.y - 28} width={16} height={56} rx={4} fill="var(--gold)" /><text x={e.x + (e.x < 500 ? 16 : -16)} y={e.y + 46} textAnchor={e.x < 500 ? 'start' : 'end'} style={{ fill: 'var(--gold-text)', fontSize: 12 }}>{e.name}</text></g>
+                  <g key={e.id}><rect x={e.x - 8} y={e.y - 28} width={16} height={56} rx={4} fill="var(--accent)" /><text x={e.x + (e.x < 500 ? 16 : -16)} y={e.y + 46} textAnchor={e.x < 500 ? 'start' : 'end'} style={{ fill: 'var(--accent-text)', fontSize: 12 }}>{e.name}</text></g>
                 ))}
                 {layers.gateways && plan.gateways.map((g) => (
                   <g key={g.id}>
                     {g.online && <circle className="gw-range" cx={g.x} cy={g.y} r={g.rangeM} />}
-                    <rect x={g.x - 9} y={g.y - 9} width={18} height={18} rx={4} transform={`rotate(45 ${g.x} ${g.y})`} fill={g.online ? 'var(--surface-3)' : 'var(--critical)'} stroke="var(--gold)" strokeWidth={2} />
+                    <rect x={g.x - 9} y={g.y - 9} width={18} height={18} rx={4} transform={`rotate(45 ${g.x} ${g.y})`} fill={g.online ? 'var(--surface-3)' : 'var(--critical)'} stroke="var(--accent)" strokeWidth={2} />
                     <text x={g.x} y={g.y + 26} textAnchor="middle" style={{ fill: 'var(--text-secondary)', fontSize: 11 }}>{g.id}{g.online ? '' : ' · offline'}</text>
                   </g>
                 ))}
@@ -99,7 +99,7 @@ export default function StoreMap() {
                   const on = m.moduleId === selected;
                   return (
                     <g key={m.moduleId} onMouseEnter={() => setHover(m)} onMouseLeave={() => setHover(null)} onClick={() => setSelected(m.moduleId)} style={{ cursor: 'pointer' }}>
-                      {on && <circle cx={m.x} cy={m.y} r={m.accuracy} fill="var(--gold)" opacity={0.18} />}
+                      {on && <circle cx={m.x} cy={m.y} r={m.accuracy} fill="var(--accent)" opacity={0.18} />}
                       <circle cx={m.x} cy={m.y} r={14} fill="transparent" />
                       <circle cx={m.x} cy={m.y} r={on ? 9 : 6} fill={STATUS_COLOR[m.status]} stroke="var(--surface-1)" strokeWidth={2} />
                     </g>
@@ -114,8 +114,8 @@ export default function StoreMap() {
               )}
               <div className="legend">
                 {(Object.keys(STATUS_COLOR) as PlanModule['status'][]).map((k) => <span key={k}><i style={{ background: STATUS_COLOR[k], borderRadius: '50%' }} />{STATUS_LABEL[k]}</span>)}
-                <span><i style={{ background: 'var(--surface-3)', border: '2px solid var(--gold)', transform: 'rotate(45deg)' }} />Gateway</span>
-                <span><i style={{ border: '2px dashed var(--gold)', background: 'transparent' }} />Perimeter</span>
+                <span><i style={{ background: 'var(--surface-3)', border: '2px solid var(--accent)', transform: 'rotate(45deg)' }} />Gateway</span>
+                <span><i style={{ border: '2px dashed var(--accent)', background: 'transparent' }} />Perimeter</span>
               </div>
             </div>
           )}

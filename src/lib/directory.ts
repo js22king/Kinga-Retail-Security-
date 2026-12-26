@@ -9,7 +9,7 @@ const cache = new Map<string, { at: number; staff: Staffer[] }>();
 const TTL_MS = 5 * 60_000;
 
 /** Roles that can receive alarms. Police and platform admins never do. */
-const ALERT_ROLES: Role[] = ROLES.filter((r) => r !== 'police' && r !== 'platform_admin');
+const ALERT_ROLES: Role[] = ROLES.filter((r) => r !== 'police' && r !== 'platform_admin' && r !== 'auditor');
 
 /**
  * Everyone in an organisation who can receive alarms, from the Cognito groups (the same source

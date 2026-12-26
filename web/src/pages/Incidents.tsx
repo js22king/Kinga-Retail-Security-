@@ -58,12 +58,12 @@ export default function Incidents() {
               <tbody>
                 {list.map((i) => (
                   <tr key={i.id} className="clickable" onClick={() => nav(`/incidents/${i.id}`)} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && nav(`/incidents/${i.id}`)}>
-                    <td><span className="row" style={{ gap: 8 }}>{!i.acknowledged && <span className="pulse" aria-label="Unacknowledged" />}<strong className="mono">{i.id}</strong>{i.tier === 'premium' && <span className="chip chip-gold">GPS</span>}</span></td>
+                    <td><span className="row" style={{ gap: 8 }}>{!i.acknowledged && <span className="pulse" aria-label="Unacknowledged" />}<strong className="mono">{i.id}</strong>{i.tier === 'premium' && <span className="chip chip-accent">GPS</span>}</span></td>
                     <td><SeverityChip s={i.severity} /></td>
                     <td>{TRIGGER_LABEL[i.trigger as keyof typeof TRIGGER_LABEL] ?? i.trigger}</td>
                     <td>{i.storeName}<div className="small muted">{i.zone}{i.displayId ? ` · ${i.displayId}` : ''}</div></td>
                     <td>{i.item?.description ?? <span className="muted">Module {i.moduleId}</span>}</td>
-                    <td><StatusChip color={ACTIVE.includes(i.state) ? 'var(--gold)' : 'var(--text-muted)'} label={STATE_LABEL[i.state]} /></td>
+                    <td><StatusChip color={ACTIVE.includes(i.state) ? 'var(--accent)' : 'var(--text-muted)'} label={STATE_LABEL[i.state]} /></td>
                     <td className="num muted">{timeAgo(i.openedAt)}</td>
                   </tr>
                 ))}
