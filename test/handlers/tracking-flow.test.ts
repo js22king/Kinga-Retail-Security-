@@ -101,7 +101,7 @@ describe('alarm to tracking flow', () => {
     // Each fence alert fires once.
     busMock.resetHistory();
     await ingest({ topic, incidentId: 'i1', phase: 'live', detections: [d('d3', 'c-door', incident.openedAt + 16_000, 1, 1)] });
-    expect(events().filter((e) => e.type.startsWith('Geofence'))).toHaveLength(0);
+    expect(events().filter((e) => e.type?.startsWith('Geofence'))).toHaveLength(0);
   });
 
   it('ignores detections for an ended incident and tells the edge box to stop', async () => {
