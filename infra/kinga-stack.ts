@@ -347,6 +347,22 @@ export class KingaStack extends Stack {
     rule('LocationRule', "SELECT *, topic() AS topic FROM 'stores/+/modules/+/location'", ingestLocation, true);
     // Edge video box: person/vehicle detections, only for active incidents. Not archived (appearance vectors).
     rule('EdgeDetectionsRule', "SELECT *, topic() AS topic FROM 'stores/+/edge/+/detections'", ingestDetections, false);
+    // Edge video box certificate policy. Things are named kinga-edge-{storeId}-{edgeId} with attributes
+    // storeId and edgeId (scripts/provision-edge.ts), so a box can only use its own store's topics.
+    const edgeAttr = (k: string) => `\${iot:Connection.Thing.Attributes[${k}]}`;
+    const topicArn = (kind: 'topic' | 'topicfilter', rest: string) => `arn:${this.partition}:iot:${this.region}:${this.account}:${kind}/stores/${edgeAttr('storeId')}/edge/${rest}`;
+    new iot.CfnPolicy(this, 'EdgeBoxPolicy', {
+      policyName: `kinga-edge-box-${props.stage}`,
+      policyDocument: {
+        Version: '2012-10-17',
+        Statement: [
+          { Effect: 'Allow', Action: 'iot:Connect', Resource: `arn:${this.partition}:iot:${this.region}:${this.account}:client/\${iot:Connection.Thing.ThingName}`, Condition: { Bool: { 'iot:Connection.Thing.IsAttached': 'true' } } },
+          { Effect: 'Allow', Action: 'iot:Publish', Resource: [topicArn('topic', `${edgeAttr('edgeId')}/detections`), topicArn('topic', `${edgeAttr('edgeId')}/status`)] },
+          { Effect: 'Allow', Action: 'iot:Subscribe', Resource: topicArn('topicfilter', '+/command') },
+          { Effect: 'Allow', Action: 'iot:Receive', Resource: topicArn('topic', '*/command') },
+        ],
+      },
+    });
     rule('GatewayStatusRule', "SELECT *, topic() AS topic FROM 'stores/+/gateways/+/status' WHERE isUndefined(state) OR state <> 'offline'", ingestGateway, false);
     // MQTT Last Will: gateways register {"state":"offline"} (retained) on their status topic, so a
     // dropped connection alerts immediately instead of after the 5-minute silence check.

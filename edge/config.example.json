@@ -1,0 +1,21 @@
+{
+  "storeId": "st-101",
+  "edgeId": "edge-1",
+  "iot": {
+    "endpoint": "xxxxxxxxxxxx-ats.iot.us-east-1.amazonaws.com",
+    "thingName": "kinga-edge-st-101-edge-1",
+    "certFile": "/etc/kinga/edge.crt",
+    "keyFile": "/etc/kinga/edge.key",
+    "caFile": "/etc/kinga/AmazonRootCA1.pem"
+  },
+  "cameras": [
+    { "cameraId": "CAM-01", "url": "rtsp://viewer:secret@192.168.20.10:554/Streaming/Channels/101", "calibration": [[102, 710, 2.0, 6.0], [1180, 700, 6.0, 6.0], [1010, 330, 6.0, 14.0], [260, 340, 2.0, 14.0]] },
+    { "cameraId": "CAM-04", "url": "rtsp://viewer:secret@192.168.20.10:554/Streaming/Channels/401", "detectFps": 3 }
+  ],
+  "bufferDir": "/var/lib/kinga/buffer",
+  "bufferDays": 7,
+  "bufferMaxGb": 500,
+  "segmentSeconds": 10,
+  "models": { "detector": "/opt/kinga/models/detector.onnx", "reid": "/opt/kinga/models/reid.onnx", "minConfidence": 0.45 },
+  "plateReads": false
+}

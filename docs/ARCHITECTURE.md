@@ -90,6 +90,7 @@ Module ──BLE──▶ Gateway ──Wi-Fi/LTE──▶ AWS IoT Core
 | Camera map, FOV beams, auto setup, camera linkage | `src/domain/spatial.ts`, `src/handlers/spatial-api.ts`, `web/src/pages/CameraMap.tsx` ([details](camera-map-and-tracking.md)) |
 | AI tracking, handoff, backtracking, geofence warnings | `src/domain/tracking.ts`, `src/handlers/alarm-dispatch.ts`, `src/handlers/ingest-detections.ts` |
 | Shift-based alerts, escalation, multi-viewer | `src/domain/alert-routing.ts`, `src/domain/viewers.ts`, `src/handlers/alert-escalation.ts`, `src/handlers/tracking-api.ts` |
+| Edge video box (buffer, detection, re-ID, commands) | `edge/kinga_edge/`, `scripts/provision-edge.ts`, `EdgeBoxPolicy` in `infra/kinga-stack.ts` ([details](../edge/README.md)) |
 | Phone alerts (web push, APNs, FCM) | `src/domain/push.ts`, `src/handlers/push-api.ts`, `src/handlers/push-delivery.ts`, `web/public/sw.js` ([details](push-notifications.md)) |
 | Liability disclaimer | `src/domain/legal.ts`, [LEGAL-DISCLAIMER.md](LEGAL-DISCLAIMER.md) |
 
@@ -97,8 +98,8 @@ Module ──BLE──▶ Gateway ──Wi-Fi/LTE──▶ AWS IoT Core
 
 | Item | Plan |
 |---|---|
-| AI video on the edge box | The cloud side of tracking, handoff and backtracking is built ([camera-map-and-tracking.md](camera-map-and-tracking.md)); the edge box detector, re-ID model and ALPR that send its detections are not |
 | Police ZIP bundle with index page | CAD export is built; the ZIP and its index page come with the video pipeline |
-| Edge box and 7-day buffer | The setting exists; the edge box that enforces it and reports buffer health is not built |
+| Edge box models and hardware | The edge software is built ([edge/README.md](../edge/README.md)); it needs a box, licensed detector and re-ID weights, an ALPR model if plate reads are wanted, and a field test on real store cameras |
+| Edge box status in the cloud | The box publishes online/offline (Last Will) on `stores/{s}/edge/{e}/status`; no rule turns that into a dashboard alert yet |
 | EIDO schema validation | The CAD JSON follows EIDO's structure but is not validated against NENA's schema; check with each agency's CAD vendor |
 | Separate evidence-vault account | The vault is a bucket in the same stack today; move it to its own account before production |

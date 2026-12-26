@@ -1,0 +1,14 @@
+[project]
+name = "kinga-edge"
+version = "0.1.0"
+description = "Kinga in-store edge video box: rolling CCTV buffer and alarm-time AI tracking"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.26", "paho-mqtt>=2.0"]
+
+[project.optional-dependencies]
+box = ["opencv-python-headless>=4.9", "onnxruntime>=1.17"]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

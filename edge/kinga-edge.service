@@ -1,0 +1,20 @@
+[Unit]
+Description=Kinga edge video box
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=kinga
+ExecStart=/opt/kinga/venv/bin/python -m kinga_edge --config /etc/kinga/edge.json
+WorkingDirectory=/opt/kinga/edge
+Restart=always
+RestartSec=5
+# The box only needs its buffer folder and outbound 8883 to AWS IoT.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/kinga
+ProtectHome=true
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
