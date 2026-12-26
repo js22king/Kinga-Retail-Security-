@@ -7,6 +7,7 @@ import { adsAllowed, useKinga } from './store';
 import { AdSlot, Blank, CamTile, Card, Chip, I, MfaSheet, Note, Sheet, StoreMap } from './ui';
 import { Proximity } from './screens-main';
 import { usingMock } from '../api/client';
+import { pushApi, pushSupport, type PushDeviceView } from '../api/push';
 
 export function Shipments() {
   const k = useKinga();
@@ -265,9 +266,51 @@ export function Settings() {
         <label className="toggle"><input type="checkbox" checked={vib} onChange={(e) => setVib(e.target.checked)} />Vibrate this phone on alerts</label>
         <p className="mut ksmall">The app never plays sounds. The store is always silent on-site.</p>
       </Card>
+      <PhoneAlerts />
       <Card title="Account"><div className="lst"><div><span>Signed in as</span><span className="r">{k.user.name} · {CLEARANCE_LABEL[k.clearance]}</span></div></div><Link to="/security" className="kbtn">Security: MFA and sessions</Link></Card>
       {adsAllowed(k) && <AdSlot kind="banner" house />}
     </>
+  );
+}
+
+/** Registers this phone or browser for silent alarm banners (Web Push). */
+function PhoneAlerts() {
+  const [devices, setDevices] = useState<PushDeviceView[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const support = pushSupport();
+  useEffect(() => { pushApi.devices().then(setDevices).catch(() => setMsg('Could not load your devices.')); }, []);
+  const enable = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      const r = await pushApi.enableHere();
+      if (r.error) setMsg(r.error);
+      else { setDevices(await pushApi.devices()); setMsg('This device will get alarm alerts.'); }
+    } catch (e) { setMsg(`Could not turn on alerts: ${(e as Error).message}`); }
+    setBusy(false);
+  };
+  return (
+    <Card title="Phone alerts">
+      <p>When an alarm goes off, you get a banner with the zone and camera. Tap it to watch the AI follow the person. No sound, ever.</p>
+      {support === 'needs_install' && <Note tone="info" icon="info">On iPhone, add Kinga to your Home Screen first (Share, then Add to Home Screen), then open it from there.</Note>}
+      {support === 'unsupported' && <Note tone="info" icon="info">This browser cannot get push alerts. Use Chrome, Edge, Firefox or Safari on the phone you carry on shift.</Note>}
+      {support === 'denied' && <Note tone="warn" icon="triangle">Notifications are blocked for Kinga. Allow them in your browser or phone settings.</Note>}
+      <button className="kbtn pri" disabled={busy || support !== 'ok'} onClick={enable}><I n="bell" />{busy ? 'Turning on…' : 'Get alerts on this device'}</button>
+      {devices.length > 0 && (
+        <div className="lst">
+          {devices.map((d) => (
+            <div key={d.deviceId}>
+              <span>{d.label ?? d.platform}{d.lastError && <span className="mut ksmall"> · {d.lastError}</span>}</span>
+              <span className="r">
+                <button className="kbtn sm" onClick={async () => setMsg(await pushApi.test(d.deviceId))}>Test</button>
+                <button className="kbtn sm" onClick={async () => { await pushApi.remove(d.deviceId); setDevices(await pushApi.devices()); }}>Remove</button>
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+      {msg && <p className="mut ksmall" role="status">{msg}</p>}
+    </Card>
   );
 }
 

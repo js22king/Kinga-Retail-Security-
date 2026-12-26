@@ -87,7 +87,8 @@ export function router(routes: Record<string, Route>, opts: { publicRoutes?: str
       return await route(event, principal(event));
     } catch (err) {
       const status = (err as { status?: number }).status;
-      if (typeof status === 'number' && status >= 400 && status < 500) {
+      // 4xx and 503 (a feature that is not set up yet) go back to the caller; anything else is a 500.
+      if (typeof status === 'number' && ((status >= 400 && status < 500) || status === 503)) {
         return json(status, { error: (err as Error).message });
       }
       console.error(err);

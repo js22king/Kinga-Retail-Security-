@@ -140,6 +140,14 @@ export class KingaStack extends Stack {
     const alarmDispatch = fn('alarm-dispatch', { timeout: Duration.seconds(30), memorySize: 1024 });
     const ingestDetections = fn('ingest-detections', { timeout: Duration.seconds(30), memorySize: 1024 });
     const alertEscalation = fn('alert-escalation', { timeout: Duration.seconds(55) });
+    // Phone push (docs/push-notifications.md). Native platform apps and VAPID keys come from scripts/setup-push.ts.
+    const pushEnv = {
+      VAPID_SECRET_ARN: (this.node.tryGetContext('vapidSecretName') as string | undefined) ?? `kinga/push/vapid-${props.stage}`,
+      APNS_PLATFORM_ARN: (this.node.tryGetContext('apnsPlatformArn') as string | undefined) ?? '',
+      FCM_PLATFORM_ARN: (this.node.tryGetContext('fcmPlatformArn') as string | undefined) ?? '',
+    };
+    const pushApi = fn('push-api', { env: pushEnv });
+    const pushDelivery = fn('push-delivery', { timeout: Duration.seconds(30), env: pushEnv });
 
     // ---------- Permissions (least privilege per function) ----------
     const t = data;
@@ -161,6 +169,14 @@ export class KingaStack extends Stack {
     for (const f of [spatialApi, alarmDispatch]) t.connections.grantReadData(f);
     for (const f of [trackingApi, alarmDispatch, ingestDetections, alertEscalation, purge, commit]) t.tracks.grantReadWriteData(f);
     for (const f of [trackingApi, purge]) t.viewers.grantReadWriteData(f);
+    for (const f of [pushApi, pushDelivery]) {
+      t.pushDevices.grantReadWriteData(f);
+      t.userPrefs.grantReadData(f);
+      f.addToRolePolicy(new iam.PolicyStatement({ actions: ['secretsmanager:GetSecretValue'], resources: [`arn:${this.partition}:secretsmanager:${this.region}:${this.account}:secret:kinga/push/*`] }));
+      f.addToRolePolicy(new iam.PolicyStatement({ actions: ['sns:Publish', 'sns:DeleteEndpoint'], resources: [`arn:${this.partition}:sns:${this.region}:${this.account}:endpoint/*`] }));
+    }
+    pushApi.addToRolePolicy(new iam.PolicyStatement({ actions: ['sns:CreatePlatformEndpoint'], resources: [`arn:${this.partition}:sns:${this.region}:${this.account}:app/*`] }));
+    for (const tbl of [t.auditLog, t.auditHeads]) tbl.grantReadWriteData(pushDelivery);
     for (const tbl of [t.incidents, t.auditLog, t.auditHeads]) tbl.grantReadWriteData(alertEscalation);
     trackingApi.addToRolePolicy(new iam.PolicyStatement({
       actions: ['kinesisvideo:GetDataEndpoint', 'kinesisvideo:GetHLSStreamingSessionURL'],
@@ -433,6 +449,7 @@ export class KingaStack extends Stack {
       [mapApi, ['PUT /stores/{storeId}/floor-plan', 'PUT /stores/{storeId}/gateways/{gatewayId}', 'GET /stores/{storeId}/map', 'GET /stores/{storeId}/locate', 'GET /stores/{storeId}/feed']],
       [camerasApi, ['GET /stores/{storeId}/cameras', 'PUT /stores/{storeId}/cameras/{cameraId}']],
       [spatialApi, ['GET /stores/{storeId}/camera-map', 'PUT /stores/{storeId}/camera-map', 'PUT /stores/{storeId}/cameras/{cameraId}/placement', 'POST /stores/{storeId}/camera-map/auto-setup', 'POST /stores/{storeId}/camera-map/resolve', 'GET /stores/{storeId}/shifts', 'PUT /stores/{storeId}/shifts', 'GET /stores/{storeId}/on-duty']],
+      [pushApi, ['GET /push/config', 'GET /me/devices', 'POST /me/devices', 'DELETE /me/devices/{id}', 'POST /me/devices/{id}/test']],
       [trackingApi, ['GET /incidents/{incidentId}/track', 'POST /incidents/{incidentId}/viewers', 'PUT /incidents/{incidentId}/viewers/{viewerId}', 'DELETE /incidents/{incidentId}/viewers/{viewerId}', 'GET /incidents/{incidentId}/viewers']],
       [auditApi, ['GET /orgs/{orgId}/audit', 'GET /incidents/{incidentId}/custody']],
       [analyticsApi, ['GET /orgs/{orgId}/analytics/overview', 'GET /orgs/{orgId}/analytics/handoffs', 'GET /orgs/{orgId}/analytics/recovered', 'GET /orgs/{orgId}/analytics/mesh', 'GET /orgs/{orgId}/analytics/users']],
@@ -477,6 +494,12 @@ export class KingaStack extends Stack {
       eventBus: bus,
       eventPattern: { source: ['kinga.incidents'], detailType: ['Incident Opened'] },
       targets: [new targets.LambdaFunction(alarmDispatch, { retryAttempts: 4 })],
+    });
+    // Phone push: the same alarm events the dashboards get, as banners on registered phones.
+    new events.Rule(this, 'PushDelivery', {
+      eventBus: bus,
+      eventPattern: { source: ['kinga.incidents'], detailType: ['Alarm Alert', 'Geofence Approach', 'Geofence Breach', 'Keep Distance Notice', 'Backtrack Complete'] },
+      targets: [new targets.LambdaFunction(pushDelivery, { retryAttempts: 2, maxEventAge: Duration.minutes(5) })],
     });
     new CfnOutput(this, 'RealtimeUrl', { value: wsStage.url });
 

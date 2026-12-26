@@ -90,6 +90,7 @@ Module ──BLE──▶ Gateway ──Wi-Fi/LTE──▶ AWS IoT Core
 | Camera map, FOV beams, auto setup, camera linkage | `src/domain/spatial.ts`, `src/handlers/spatial-api.ts`, `web/src/pages/CameraMap.tsx` ([details](camera-map-and-tracking.md)) |
 | AI tracking, handoff, backtracking, geofence warnings | `src/domain/tracking.ts`, `src/handlers/alarm-dispatch.ts`, `src/handlers/ingest-detections.ts` |
 | Shift-based alerts, escalation, multi-viewer | `src/domain/alert-routing.ts`, `src/domain/viewers.ts`, `src/handlers/alert-escalation.ts`, `src/handlers/tracking-api.ts` |
+| Phone alerts (web push, APNs, FCM) | `src/domain/push.ts`, `src/handlers/push-api.ts`, `src/handlers/push-delivery.ts`, `web/public/sw.js` ([details](push-notifications.md)) |
 | Liability disclaimer | `src/domain/legal.ts`, [LEGAL-DISCLAIMER.md](LEGAL-DISCLAIMER.md) |
 
 ## Not built yet
@@ -100,5 +101,4 @@ Module ──BLE──▶ Gateway ──Wi-Fi/LTE──▶ AWS IoT Core
 | Police ZIP bundle with index page | CAD export is built; the ZIP and its index page come with the video pipeline |
 | Edge box and 7-day buffer | The setting exists; the edge box that enforces it and reports buffer health is not built |
 | EIDO schema validation | The CAD JSON follows EIDO's structure but is not validated against NENA's schema; check with each agency's CAD vendor |
-| Monitor escalation after 60 s | Wait-for-callback step per roster entry |
 | Separate evidence-vault account | The vault is a bucket in the same stack today; move it to its own account before production |

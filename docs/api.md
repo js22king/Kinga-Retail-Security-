@@ -150,6 +150,18 @@ Realtime events added: `Alarm Alert` (pop-up for the named recipients), `Keep Di
 
 Edge video box topics: it publishes `stores/{storeId}/edge/{edgeId}/detections` and subscribes to `stores/{storeId}/edge/+/command` (`lock_on`, `watch`, `backtrack`, `stop`).
 
+## Phone alerts
+
+| Route | Who | What |
+|---|---|---|
+| `GET /push/config` | any signed-in user | `{web, vapidPublicKey, ios, android}`: which kinds of push are set up |
+| `GET /me/devices` | self | registered devices (no tokens or keys) |
+| `POST /me/devices` | self | `{platform: 'web', subscription}` or `{platform: 'ios'\|'android', token}`, optional `label`. 201 new, 200 refreshed, 503 when that platform is not set up, 409 past 10 devices |
+| `DELETE /me/devices/{id}` | self | stop pushing to it |
+| `POST /me/devices/{id}/test` | self | quiet test banner; 410 if the device is gone (it is removed) |
+
+See [push-notifications.md](push-notifications.md).
+
 ## Realtime push (WebSocket)
 
 Connect to the `RealtimeUrl` stack output with the Cognito **ID token** as a query parameter (browsers cannot set headers on a WebSocket):

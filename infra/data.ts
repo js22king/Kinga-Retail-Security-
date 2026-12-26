@@ -28,6 +28,7 @@ export class Data extends Construct {
   readonly cameras: dynamodb.Table;
   readonly tracks: dynamodb.Table;
   readonly viewers: dynamodb.Table;
+  readonly pushDevices: dynamodb.Table;
   readonly sightings: dynamodb.Table;
   readonly auditHeads: dynamodb.Table;
   readonly transfers: dynamodb.Table;
@@ -105,6 +106,8 @@ export class Data extends Construct {
     this.tracks.addGlobalSecondaryIndex({ indexName: 'EscalationIndex', partitionKey: { name: 'escalationShard', type: S }, sortKey: { name: 'nextEscalationAt', type: N } });
     // Each person watching an incident, with their own layout and playback. TTL 2 minutes after the last heartbeat.
     this.viewers = table('ViewerSessions', 'incidentId', ['viewerId', S], true);
+    // Phones and browsers registered for alarm push (web push subscriptions, SNS endpoints for native apps).
+    this.pushDevices = table('PushDevices', 'sub', ['deviceId', S]);
     this.connections.addGlobalSecondaryIndex({ indexName: 'OrgIndex', partitionKey: { name: 'orgId', type: S } });
     this.sightings = table('ModuleSightings', 'moduleId', ['gatewayId', S], true);
     this.transfers = table('Transfers', 'transferId');
@@ -201,6 +204,7 @@ export class Data extends Construct {
       CAMERAS_TABLE: this.cameras.tableName,
       TRACKS_TABLE: this.tracks.tableName,
       VIEWER_SESSIONS_TABLE: this.viewers.tableName,
+      PUSH_DEVICES_TABLE: this.pushDevices.tableName,
       SIGHTINGS_TABLE: this.sightings.tableName,
       TOMBSTONES_TABLE: this.tombstones.tableName,
       BATTERY_HISTORY_TABLE: this.batteryHistory.tableName,

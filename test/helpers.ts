@@ -35,6 +35,7 @@ export const TABLE_ENV = {
   CAMERAS_TABLE: 'cameras',
   TRACKS_TABLE: 'tracks',
   VIEWER_SESSIONS_TABLE: 'viewers',
+  PUSH_DEVICES_TABLE: 'push-devices',
   IOT_DATA_ENDPOINT: 'iot.example.test',
   WS_ENDPOINT: 'https://ws.example.test/live',
   USER_POOL_CLIENT_ID: 'client',

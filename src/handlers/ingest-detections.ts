@@ -94,7 +94,7 @@ export async function handler(event: EdgeMessage) {
   } else {
     await publishIncidentEvent('Track Updated', { ...base, ...summary });
     if (backtrackDone) {
-      await publishIncidentEvent('Backtrack Complete', { ...base, entryKind: updated.entry?.kind, entryCameraId: updated.entry?.cameraId, vehicleFound: Boolean(updated.vehicle), points: updated.backward.length });
+      await publishIncidentEvent('Backtrack Complete', { ...base, recipients: viewers.length ? viewers : undefined, entryKind: updated.entry?.kind, entryCameraId: updated.entry?.cameraId, vehicleFound: Boolean(updated.vehicle), points: updated.backward.length });
       await appendCustody(updated.incidentId, { actor: 'system', action: 'backtrack_complete', detail: { points: updated.backward.length, entry: updated.entry?.kind, vehicle: Boolean(updated.vehicle) } });
     }
   }
