@@ -2,6 +2,7 @@ import { HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import Shell from './components/Shell';
 import Dashboard from './pages/Dashboard';
 import StoreMap from './pages/StoreMap';
+import CameraMap from './pages/CameraMap';
 import Modules from './pages/Modules';
 import Evidence from './pages/Evidence';
 import Settings from './pages/Settings';
@@ -18,6 +19,7 @@ export default function App() {
           <Route element={<Shell />}>
             <Route index element={<Dashboard />} />
             <Route path="map" element={<StoreMap />} />
+            <Route path="cameras" element={<CameraMap />} />
             <Route path="modules" element={<Modules />} />
             <Route path="evidence" element={<Evidence />} />
             <Route path="settings" element={<Settings />} />

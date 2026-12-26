@@ -4,7 +4,7 @@ import { DEMO_LABEL, ROLE_LABEL, useSession, type DemoKey } from '../session';
 import { api, usingMock } from '../api/client';
 import AlertCenter from './AlertCenter';
 import { GROUP_LABEL, type Group } from '../rbac';
-import { IconDashboard, IconMap, IconModule, IconMoon, IconSettings, IconSun, IconVault } from './icons';
+import { IconCamera, IconDashboard, IconMap, IconModule, IconMoon, IconSettings, IconSun, IconVault } from './icons';
 
 function ThemeToggle() {
   const { theme, toggle } = useTheme();
@@ -53,6 +53,7 @@ function BottomNav() {
   const items = [
     { to: '/', label: 'Dashboard', icon: <IconDashboard />, end: true, badge: unacked },
     { to: '/map', label: 'Store map', icon: <IconMap /> },
+    { to: '/cameras', label: 'Cameras', icon: <IconCamera /> },
     { to: '/modules', label: 'Modules', icon: <IconModule /> },
     { to: '/evidence', label: 'Evidence', icon: <IconVault /> },
     { to: '/settings', label: 'Settings', icon: <IconSettings /> },
