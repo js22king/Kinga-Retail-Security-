@@ -34,7 +34,7 @@ const iot = new IoTClient({});
  *   POST  /orgs/{orgId}/stores                    create store with legal-default settings
  *   GET   /stores/{storeId}                       store detail and settings
  *   PATCH /stores/{storeId}                       update name/status/settings (validated)
- *   POST  /orgs/{orgId}/users                     invite a user (email) into the organization
+ *   POST  /orgs/{orgId}/users                     invite a user {email, username?} into the organization
  *   GET   /orgs/{orgId}/users/{username}          a user's roles and store scope
  *   PUT   /orgs/{orgId}/users/{username}/access   set a user's roles and store scope
  */
@@ -151,14 +151,18 @@ export const handler = router({
     const orgId = pathParam(event, 'orgId');
     requireOrg(p, orgId);
     authorize(p, 'user:manage');
-    const req = body<{ email?: string }>(event);
+    const req = body<{ email?: string; username?: string }>(event);
     const email = req.email?.trim().toLowerCase();
     if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, 'a valid email is required');
+    // Email is a sign-in alias, so Cognito forbids an email-shaped username. Default to the
+    // address's local part; users can sign in with either.
+    const username = (req.username ?? email.split('@')[0]!).trim().toLowerCase().replace(/[^a-z0-9._-]/g, '');
+    if (!/^[a-z0-9][a-z0-9._-]{1,63}$/.test(username)) throw new HttpError(400, 'username must be 2-64 characters: letters, digits, . _ -');
     const res = await cognito
       .send(
         new AdminCreateUserCommand({
           UserPoolId: env('USER_POOL_ID'),
-          Username: email,
+          Username: username,
           DesiredDeliveryMediums: ['EMAIL'],
           UserAttributes: [
             { Name: 'email', Value: email },
@@ -169,7 +173,7 @@ export const handler = router({
         }),
       )
       .catch((err) => {
-        if ((err as { name?: string }).name === 'UsernameExistsException') throw new HttpError(409, 'user already exists');
+        if ((err as { name?: string }).name === 'UsernameExistsException') throw new HttpError(409, 'that username is taken; pass a different "username"');
         throw err;
       });
     await appendChained(orgStream(orgId), { actor: p.sub, action: 'user_invited', username: res.User?.Username });

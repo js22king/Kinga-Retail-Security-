@@ -1,6 +1,6 @@
 # Kinga Retail Security: architecture
 
-This page has three parts: the product summary (Josh King's own text), the decisions the code implements, and a map from each part of the summary to the code. The full design, including the parts not built yet (video analytics, watchlist, police bundle), is the **Silent Retail Alarm: System Architecture** doc in the project.
+This page has three parts: the product summary (Josh King's own text), the decisions the code implements, and a map from each part of the summary to the code. The full design, including the parts not built yet (video analytics, police bundle), is the **Silent Retail Alarm: System Architecture** doc in the project.
 
 ## Product summary
 
@@ -25,7 +25,7 @@ This page has three parts: the product summary (Josh King's own text), the decis
 - **A human operator confirms Stolen.** A tamper or unauthorized exit opens a *temporary* incident. Only a user in the `monitor` role can press Stolen, which commits the evidence bundle. A false alarm, no theft, or an expired decision window purges everything and leaves a tombstone with no media. (Confirmed by Josh on 2026-12-06.)
 - **Dormant until triggered.** Nothing tracks a shopper. An incident opens only on a tamper, an armed module leaving range without being released, a perimeter breach, a geofence exit, or a module going silent.
 - **Silent.** No step triggers sirens, strobes or announcements. Alerts go to monitors and staff devices over EventBridge.
-- **Watchlist checks only the confirmed incident subject**, never every shopper (later slice, separate account).
+- **No facial recognition and no watchlists** (privacy decision, 2026-12-12). A subject is followed by appearance and movement within one incident only. This replaces the watchlist in the summary above.
 - **Gateways keep a cellular backup** so cutting the store network cannot silence alerts.
 - **The Standard tier covers the parking lot wherever gateways reach.**
 - **Rolling video buffer, 7 days.** The on-site buffer keeps general footage, non-indexed, and overwrites it after `videoBufferDays` (default 7, per store). Nothing leaves the store unless an incident needs it.
@@ -41,7 +41,7 @@ Platform (Kinga) ──▶ Organization (retailer) ──▶ Store ──▶ mod
 - Every store belongs to exactly one organization. Store ids are global because they appear in MQTT topics (`stores/{storeId}/...`) and IoT policies.
 - Every user belongs to one organization (`custom:orgId` in Cognito), except platform admins.
 - Central admins (`org_admin`) create stores, set per-store settings and grant access for every store in their organization from one API.
-- Per-store settings carry the legal choices: face mode (off, capture, match), watchlist, plate reads, decision window, evidence retention, customer alerts, monitor acknowledgement timeout. Defaults depend on the store's state; for example face matching and the watchlist cannot be turned on in Illinois.
+- Per-store settings carry the legal choices: face mode (off or capture; never matched), plate reads, decision window, evidence retention, customer alerts, monitor acknowledgement timeout. Defaults depend on the store's state; face capture is off by default in Illinois and other review-required states.
 
 See [multi-store-rbac.md](multi-store-rbac.md) for roles and permissions.
 
@@ -87,16 +87,18 @@ Module ──BLE──▶ Gateway ──Wi-Fi/LTE──▶ AWS IoT Core
 | OTA firmware | `src/domain/ota.ts`, `src/handlers/ota-api.ts` |
 | Inter-store transit | `src/domain/transfer.ts`, `src/lib/transit.ts`, `src/handlers/transfers-api.ts`, `src/handlers/transit-check.ts` |
 | Store map, asset finder, live feed | `src/domain/location.ts`, `src/handlers/map-api.ts`, `src/lib/feed.ts` |
+| Camera map, FOV beams, auto setup, camera linkage | `src/domain/spatial.ts`, `src/handlers/spatial-api.ts`, `web/src/pages/CameraMap.tsx` ([details](camera-map-and-tracking.md)) |
+| AI tracking, handoff, backtracking, geofence warnings | `src/domain/tracking.ts`, `src/handlers/alarm-dispatch.ts`, `src/handlers/ingest-detections.ts` |
+| Shift-based alerts, escalation, multi-viewer | `src/domain/alert-routing.ts`, `src/domain/viewers.ts`, `src/handlers/alert-escalation.ts`, `src/handlers/tracking-api.ts` |
+| Edge video box (buffer, detection, re-ID, commands) | `edge/kinga_edge/`, `scripts/provision-edge.ts`, `src/handlers/edge-status.ts` (offline/online alerts), `EdgeBoxPolicy` in `infra/kinga-stack.ts` ([details](../edge/README.md)) |
+| Phone alerts (web push, APNs, FCM) | `src/domain/push.ts`, `src/handlers/push-api.ts`, `src/handlers/push-delivery.ts`, `web/public/sw.js` ([details](push-notifications.md)) |
 | Liability disclaimer | `src/domain/legal.ts`, [LEGAL-DISCLAIMER.md](LEGAL-DISCLAIMER.md) |
 
 ## Not built yet
 
 | Item | Plan |
 |---|---|
-| AI video (identify, track, backtrack, plates) | Edge box with ring buffer, Kinesis Video Streams on demand, re-ID model |
-| Watchlist | Separate AWS account, Rekognition collection, two-person enrollment |
 | Police ZIP bundle with index page | CAD export is built; the ZIP and its index page come with the video pipeline |
-| Edge box and 7-day buffer | The setting exists; the edge box that enforces it and reports buffer health is not built |
+| Edge box models and hardware | The edge software is built ([edge/README.md](../edge/README.md)); it needs a box, licensed detector and re-ID weights, an ALPR model if plate reads are wanted, and a field test on real store cameras |
 | EIDO schema validation | The CAD JSON follows EIDO's structure but is not validated against NENA's schema; check with each agency's CAD vendor |
-| Monitor escalation after 60 s | Wait-for-callback step per roster entry |
 | Separate evidence-vault account | The vault is a bucket in the same stack today; move it to its own account before production |

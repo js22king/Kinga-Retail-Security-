@@ -47,21 +47,54 @@ describe('store settings', () => {
     expect(defaultSettings('IL').faceMode).toBe('off');
     expect(defaultSettings('TX').faceMode).toBe('off');
     expect(defaultSettings('FL').faceMode).toBe('capture');
-    expect(defaultSettings('FL').watchlistEnabled).toBe(false);
+    expect('watchlistEnabled' in defaultSettings('FL')).toBe(false);
   });
 
-  it('blocks face matching and the watchlist in Illinois', () => {
-    const il = { region: 'IL', format: 'standard' as const, settings: defaultSettings('IL') };
-    expect(() => applySettingsPatch(il, { faceMode: 'match' })).toThrow(/IL/);
-    expect(() => applySettingsPatch(il, { watchlistEnabled: true })).toThrow(/IL/);
+  it('refuses facial recognition and watchlists in every state', () => {
+    for (const region of ['IL', 'FL']) {
+      const store = { region, format: 'standard' as const, settings: defaultSettings(region) };
+      expect(() => applySettingsPatch(store, { faceMode: 'match' as never })).toThrow(/privacy/);
+      expect(() => applySettingsPatch(store, { watchlistEnabled: true } as never)).toThrow(/privacy/);
+    }
+  });
+
+  it('drops a legacy watchlistEnabled flag on save', () => {
+    const fl = { region: 'FL', format: 'standard' as const, settings: { ...defaultSettings('FL'), watchlistEnabled: false } as never };
+    expect('watchlistEnabled' in applySettingsPatch(fl, { watchlistEnabled: false } as never)).toBe(false);
   });
 
   it('validates the rest', () => {
     const fl = { region: 'FL', format: 'standard' as const, settings: defaultSettings('FL') };
-    expect(() => applySettingsPatch(fl, { watchlistEnabled: true })).toThrow(/match/);
-    expect(applySettingsPatch(fl, { faceMode: 'match', watchlistEnabled: true }).watchlistEnabled).toBe(true);
     expect(() => applySettingsPatch(fl, { customerAlertsEnabled: true })).toThrow(/large-format/);
     expect(() => applySettingsPatch(fl, { decisionWindowHours: 100 })).toThrow(/72/);
     expect(applySettingsPatch({ ...fl, format: 'large' }, { customerAlertsEnabled: true }).customerAlertsEnabled).toBe(true);
+  });
+});
+
+import { canUseWatchMode, clearanceOf, hasClearance } from '../src/domain/rbac.js';
+
+describe('clearance levels', () => {
+  it('maps roles onto the L1 to L5 ladder, taking the highest', () => {
+    expect(clearanceOf(['staff'])).toBe('L1');
+    expect(clearanceOf(['staff', 'monitor'])).toBe('L2');
+    expect(clearanceOf(['store_manager'])).toBe('L3');
+    expect(clearanceOf(['regional_manager'])).toBe('L4');
+    expect(clearanceOf(['org_admin'])).toBe('L5');
+    expect(clearanceOf(['police'])).toBe('LE');
+    expect(clearanceOf(['auditor'])).toBe('AUDITOR');
+    expect(clearanceOf([])).toBeUndefined();
+  });
+
+  it('keeps law enforcement and auditors off the ladder and out of Watch Mode', () => {
+    expect(hasClearance(['police'], 'L1')).toBe(false);
+    expect(canUseWatchMode(['auditor'])).toBe(false);
+    expect(canUseWatchMode(['staff'])).toBe(false);
+    expect(canUseWatchMode(['monitor'])).toBe(true);
+  });
+
+  it('gives auditors read-only audit access', () => {
+    const auditor: Principal = { sub: 'a', orgId: 'o1', roles: ['auditor'], stores: [] };
+    expect(hasPermission(auditor, 'audit:read')).toBe(true);
+    expect(hasPermission(auditor, 'incident:read')).toBe(false);
   });
 });

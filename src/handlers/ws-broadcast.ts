@@ -21,9 +21,12 @@ interface Connection {
 
 /** Which permission a client needs to receive each event type. */
 const NEEDS: Record<string, Permission> = {
+  // Keep-distance notices go to floor staff, who have store:read but no video.
+  'kinga.incidents:Keep Distance Notice': 'store:read',
   'kinga.incidents': 'incident:read',
   'kinga.modules': 'module:read',
   'kinga.transfers': 'store:read',
+  'kinga.gateways': 'store:read',
 };
 
 /**
@@ -40,18 +43,22 @@ export async function handler(event: EventBridgeEvent<string, Record<string, unk
     log('warn', 'broadcast without org', { source: event.source, type: event['detail-type'] });
     return { sent: 0 };
   }
-  const perm = NEEDS[event.source] ?? 'store:read';
+  const perm = NEEDS[`${event.source}:${event['detail-type']}`] ?? NEEDS[event.source] ?? 'store:read';
   const conns = await queryAll<Connection>({ TableName: tables.connections, IndexName: 'OrgIndex', KeyConditionExpression: 'orgId = :o', ExpressionAttributeValues: { ':o': orgId } });
   const nowSec = Math.floor(Date.now() / 1000);
+  // Alarm alerts name their recipients (shift roster, watchers, escalation tier): only they get it.
+  const only = Array.isArray(d.recipients) ? new Set(d.recipients.filter((s): s is string => typeof s === 'string')) : undefined;
   const targets = conns.filter((c) => {
     if (c.expiresAt < nowSec) return false;
+    if (only && !only.has(c.sub)) return false;
     const p: Principal = { sub: c.sub, orgId: c.orgId, roles: c.roles.filter(isRole), stores: c.stores };
     if (!hasPermission(p, perm)) return false;
     return storeIds.length === 0 || storeIds.some((storeId) => canAccessStore(p, { storeId, orgId: orgId! }));
   });
 
   client ??= new ApiGatewayManagementApiClient({ endpoint: env('WS_ENDPOINT') });
-  const data = Buffer.from(JSON.stringify({ type: event['detail-type'], source: event.source, at: event.time, detail: d }));
+  const { recipients: _r, push: _p, ...shown } = d;
+  const data = Buffer.from(JSON.stringify({ type: event['detail-type'], source: event.source, at: event.time, detail: shown }));
   let sent = 0;
   await Promise.all(
     targets.map(async (c) => {

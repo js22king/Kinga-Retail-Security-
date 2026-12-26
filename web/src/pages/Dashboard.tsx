@@ -3,11 +3,33 @@ import { api } from '../api/client';
 import { useData } from '../hooks';
 import { ROLE_LABEL, useSession } from '../session';
 import { Battery, Card, ErrorBanner, Loading, SeverityChip, StatusChip } from '../components/ui';
-import Ticker from '../components/Ticker';
 import { LineChart, SeverityBar } from '../components/charts';
 import { TRIGGER_LABEL, lifeLeft, money, timeAgo } from '../format';
-import type { Handoff, Role, SignalQuality } from '../api/types';
+import type { CameraList, Handoff, Incident, Role, SignalQuality } from '../api/types';
 import { IconPin } from '../components/icons';
+import { CameraWall, EventLog, StatusStrip } from '../components/Monitoring';
+import { useEffect, useState } from 'react';
+
+function OpsClock() {
+  const [t, setT] = useState(() => new Date());
+  useEffect(() => { const i = setInterval(() => setT(new Date()), 1000); return () => clearInterval(i); }, []);
+  return <div className="ops-clock" aria-label="Local time">{t.toLocaleTimeString([], { hour12: false })}</div>;
+}
+
+/** Live monitoring block shared by every dashboard: cameras beside the event log. */
+function LiveMonitor({ incidents, cameras }: { incidents: Incident[] | null; cameras: CameraList | null }) {
+  const { session } = useSession();
+  return (
+    <>
+      <Card className="span-8" title={<span className="row" style={{ gap: 8 }}>{cameras?.cameras.some((c) => c.status === 'live') && <span className="pulse" aria-hidden />}Camera feeds</span>} sub="Incident cameras stream live; the rest record to the edge NVR">
+        <CameraWall data={cameras} />
+      </Card>
+      <Card className="span-4" title="Active event log" sub="All stores, newest first">
+        <EventLog storeIds={session.storeIds} incidents={incidents} role={session.role} />
+      </Card>
+    </>
+  );
+}
 
 const CAD: Record<Handoff['cadStatus'], { label: string; color: string; icon: string }> = {
   pending_integration: { label: 'CAD pending', color: 'var(--warning)', icon: '●' },
@@ -31,62 +53,29 @@ function AnalyticsDashboard() {
   const health = useData(() => api.health(session.storeIds), [session.role], 30000);
   const triage = useData(() => api.incidents(session.storeIds), [session.role], 8000);
   const gateways = useData(() => api.gateways(), [session.role], 30000);
+  const cameras = useData(() => api.cameras(session.storeIds), [session.role], 10000);
   const audit = useData(() => (can('manageUsers') ? api.userAudit() : Promise.resolve(null)), [session.role]);
 
   const o = ov.data;
   const trend = o?.falseAlarms.trend;
   const rate = trend?.map((d) => ({ x: d.day.slice(5), y: Math.round((d.suppressed / d.raised) * 100) })) ?? [];
-  const totalMods = o?.modules.total ?? 0;
   const recoveredValue = recovered.data?.reduce((s, r) => s + r.value, 0) ?? 0;
 
   return (
     <>
       <div className="page-head">
         <div>
-          <div className="eyebrow">Enterprise analytics</div>
-          <h1>Good {new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 18 ? 'afternoon' : 'evening'}, {session.name.split(' ')[0]}</h1>
-          <p>Live view across {session.storeIds.length} location{session.storeIds.length === 1 ? '' : 's'} · {ROLE_LABEL[session.role]}</p>
+          <div className="eyebrow">Security operations</div>
+          <h1>Monitoring</h1>
+          <p>{session.storeIds.length} location{session.storeIds.length === 1 ? '' : 's'} · {ROLE_LABEL[session.role]}{o ? ` · analytics updated ${timeAgo(o.updatedAt)}` : ''}</p>
         </div>
-        {o && <span className="small muted">Updated {timeAgo(o.updatedAt)} · refreshes every 10s</span>}
+        <OpsClock />
       </div>
-      <Ticker />
+      <StatusStrip overview={o} health={health.data} gateways={gateways.data} cameras={cameras.data} incidents={triage.data} />
       <ErrorBanner error={ov.error} />
       {!o ? <Loading /> : (
         <div className="grid">
-          {/* ---- Real-time incident & alarm metrics ---- */}
-          <Card className="span-3" title={<span className="row" style={{ gap: 8 }}>{o.unacknowledged > 0 && <span className="pulse" aria-hidden />}Active tamper alerts</span>} sub="Unacknowledged perimeter or hardware tamper events">
-            <div className="stat-value gold">{o.activeTamperAlerts}</div>
-            <div className="stat-sub"><strong style={{ color: o.unacknowledged ? 'var(--critical)' : undefined }}>{o.unacknowledged}</strong> awaiting acknowledgement</div>
-            <Link to="/incidents?filter=unacked" className="btn btn-sm" style={{ marginTop: 12 }}>Review alerts</Link>
-          </Card>
-          <Card className="span-3" title="System health" sub="Modules, gateways and pipeline">
-            {!health.data ? <Loading /> : <>
-              <div className="stat-value gold">{health.data.score}%</div>
-              <div className="stat-sub">{health.data.modulesOnlinePct}% modules online · {health.data.gatewaysOnlinePct}% gateways</div>
-            </>}
-          </Card>
-          <Card className="span-3" title="7-day rolling buffer" sub="Edge video buffer; only Stolen footage is kept">
-            {!health.data ? <Loading /> : <>
-              {(() => {
-                const bf = health.data.buffer;
-                if (bf.storesOk === undefined) return <>
-                  <div className="stat-value">{bf.days}<span className="muted" style={{ fontSize: '1.1rem' }}> days</span></div>
-                  <div className="stat-sub">Configured across {bf.storesTotal} store{bf.storesTotal === 1 ? '' : 's'} · live status arrives with the edge box</div>
-                </>;
-                return <>
-                  <div className="stat-value">{bf.storesOk}<span className="muted" style={{ fontSize: '1.1rem' }}> / {bf.storesTotal} stores</span></div>
-                  <div className="stat-sub">
-                    <StatusChip {...(bf.storesOk === bf.storesTotal ? { color: 'var(--good)', icon: '✓', label: 'Recording' } : { color: 'var(--serious)', icon: '▲', label: 'Gap' })} />
-                    {bf.oldestSegmentHours !== undefined && <> oldest {Math.floor(bf.oldestSegmentHours / 24)}d {bf.oldestSegmentHours % 24}h</>}{bf.usedPct !== undefined && <> · {bf.usedPct}% full</>}
-                  </div>
-                </>;
-              })()}
-            </>}
-          </Card>
-          <Card className="span-3" title="Modules deployed" sub="Active vs inactive across the enterprise">
-            <div className="stat-value gold">{o.modules.active}<span className="muted" style={{ fontSize: '1.1rem' }}> / {totalMods}</span></div>
-            <div className="stat-sub">{o.modules.inactive} inactive · {o.modules.offline} offline</div>
-          </Card>
+          <LiveMonitor incidents={triage.data} cameras={cameras.data} />
 
           <Card className="span-12" title="Quick triage" sub="Active incidents, unacknowledged and most severe first" action={<Link to="/incidents" className="btn btn-sm">All incidents</Link>}>
             {!triage.data ? <Loading /> : (() => {
@@ -103,7 +92,7 @@ function AnalyticsDashboard() {
                         <strong>{i.item?.description ?? `Module ${i.moduleId}`}</strong>
                         <div className="small muted">{i.storeName} · {i.zone} · {TRIGGER_LABEL[i.trigger as keyof typeof TRIGGER_LABEL] ?? i.trigger} · {timeAgo(i.openedAt)}</div>
                       </div>
-                      <span className="btn btn-sm btn-gold">Triage</span>
+                      <span className="btn btn-sm btn-primary">Triage</span>
                     </Link>
                   ))}
                 </div>
@@ -130,7 +119,7 @@ function AnalyticsDashboard() {
                     </div>
                     <StatusChip {...CAD[h.cadStatus]} />
                     {h.liveTracking && (
-                      <Link className="btn btn-sm btn-gold" to={`/incidents/${h.incidentId}#map`}><IconPin width={16} />Live map</Link>
+                      <Link className="btn btn-sm btn-primary" to={`/incidents/${h.incidentId}#map`}><IconPin width={16} />Live map</Link>
                     )}
                   </div>
                 ))}
@@ -154,7 +143,7 @@ function AnalyticsDashboard() {
               <thead><tr><th>Tier</th><th>Radio</th><th className="num">Modules</th></tr></thead>
               <tbody>
                 <tr><td>Standard</td><td className="muted">BLE</td><td className="num">{o.modules.byTier.standard}</td></tr>
-                <tr><td><span className="chip chip-gold">Premium</span></td><td className="muted">BLE + LTE-M + GNSS</td><td className="num">{o.modules.byTier.premium}</td></tr>
+                <tr><td><span className="chip chip-accent">Premium</span></td><td className="muted">BLE + LTE-M + GNSS</td><td className="num">{o.modules.byTier.premium}</td></tr>
               </tbody>
             </table>
           </Card>
@@ -184,7 +173,7 @@ function AnalyticsDashboard() {
             </div>
           </Card>
 
-          <Card className="span-7" title="Recovered assets" sub="Merchandise retrieved after a security event" action={<span className="chip chip-gold">{money(recoveredValue)} recovered</span>}>
+          <Card className="span-7" title="Recovered assets" sub="Merchandise retrieved after a security event" action={<span className="chip chip-accent">{money(recoveredValue)} recovered</span>}>
             {!recovered.data ? <Loading /> : (
               <div className="table-wrap">
                 <table className="table">
@@ -206,7 +195,7 @@ function AnalyticsDashboard() {
           {/* ---- System & administrative logs ---- */}
           <Card className="span-5" title="False alarm filtering rate" sub="Decided incidents purged as false alarm or no theft, last 30 days">
             <div className="row" style={{ alignItems: 'baseline', gap: 10 }}>
-              <div className="stat-value gold">{Math.round(o.falseAlarms.rate * 100)}%</div>
+              <div className="stat-value accent">{Math.round(o.falseAlarms.rate * 100)}%</div>
               <span className="muted small">filtered before evidence was kept</span>
             </div>
             <table className="table" style={{ marginTop: 10 }}>
@@ -261,26 +250,30 @@ function AnalyticsDashboard() {
 
 /** Floor staff and monitors (no analytics permission): alerts first, then module health. */
 function StaffHome() {
-  const { session } = useSession();
+  const { session, can } = useSession();
   const incidents = useData(() => api.incidents(session.storeIds), [session.role], 5000);
   const modules = useData(() => api.modules(session.storeIds), [session.role], 30000);
+  const cameras = useData(() => (can('viewEvidence') ? api.cameras(session.storeIds) : Promise.resolve(null)), [session.role], 10000);
+  const health = useData(() => api.health(session.storeIds), [session.role], 30000);
   const live = (incidents.data ?? []).filter((i) => ['open', 'identifying', 'tracking'].includes(i.state));
   const order = { critical: 0, high: 1, medium: 2, low: 3 };
   const low = (modules.data ?? []).filter((m) => m.batteryPct <= 20).sort((a, b) => a.batteryPct - b.batteryPct).slice(0, 6);
   return (
     <>
       <div className="page-head">
-        <div><div className="eyebrow">On shift</div><h1>Hello, {session.name.split(' ')[0]}</h1><p>Silent alerts for your store{session.storeIds.length === 1 ? '' : 's'}. Do not engage; follow your monitor's instructions.</p></div>
+        <div><div className="eyebrow">On shift · {session.name.split(' ')[0]}</div><h1>Monitoring</h1><p>Silent alerts for your store{session.storeIds.length === 1 ? '' : 's'}. Do not engage; follow your monitor's instructions.</p></div>
+        <OpsClock />
       </div>
-      <Ticker />
+      <StatusStrip health={health.data} cameras={cameras.data} incidents={incidents.data} />
       <ErrorBanner error={incidents.error} />
       <div className="grid">
+        {can('viewEvidence') && <LiveMonitor incidents={incidents.data} cameras={cameras.data} />}
         <Card className="span-4" title={<span className="row" style={{ gap: 8 }}>{live.some((i) => !i.acknowledged) && <span className="pulse" aria-hidden />}Active alerts</span>}>
-          <div className="stat-value gold">{live.length}</div>
+          <div className="stat-value accent">{live.length}</div>
           <div className="stat-sub">{live.filter((i) => !i.acknowledged).length} awaiting acknowledgement</div>
         </Card>
         <Card className="span-4" title="Pair a module" sub="Scan a module, pick or scan the item">
-          <Link to="/modules?tab=tag" className="btn btn-gold" style={{ width: '100%' }}>Pair module</Link>
+          <Link to="/modules?tab=tag" className="btn btn-primary" style={{ width: '100%' }}>Pair module</Link>
         </Card>
         <Card className="span-4" title="Release a module" sub="At checkout or when an item leaves the floor">
           <Link to="/modules?tab=release" className="btn" style={{ width: '100%' }}>Release module</Link>

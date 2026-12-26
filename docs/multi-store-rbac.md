@@ -19,7 +19,7 @@ Roles are Cognito groups. Store scope is `custom:stores`: a comma-separated list
 |---|---|---|
 | `platform_admin` | all | Create organizations, manage any store or user |
 | `org_admin` | whole org | Central admin: stores, settings, users, modules, inventory, analytics, audit log, OTA, transfers |
-| `security_admin` | whole org | Watchlist management (later slice), read incidents |
+| `auditor` | whole org | Read-only audit log (clearance: Auditor) |
 | `regional_manager` | listed stores | Analytics, incidents (read, mark recovered), inventory, modules, transfers |
 | `store_manager` | listed stores | Same as regional manager for their store (transfers out of it, final receipt into it) |
 | `monitor` | listed stores or `*` | Confirm subject, false alarm, no theft, **Stolen**, recovered, close |
@@ -36,7 +36,7 @@ The permission table is `GRANTS` in `src/domain/rbac.ts`. Only `monitor` can pre
 | `GET /orgs/{orgId}/stores` | anyone with store:read (filtered to their scope) |
 | `POST /orgs/{orgId}/stores` | org_admin |
 | `GET /stores/{storeId}`, `PATCH /stores/{storeId}` | read: store roles; update: org_admin |
-| `POST /orgs/{orgId}/users` | org_admin (invites by email, no roles until granted) |
+| `POST /orgs/{orgId}/users` | org_admin: `{ email, username? }`. Username defaults to the part before @; users sign in with either. No roles until granted |
 | `GET /orgs/{orgId}/users/{username}` | org_admin |
 | `PUT /orgs/{orgId}/users/{username}/access` | org_admin: `{ roles, stores }` |
 | `GET /orgs/{orgId}/analytics/users` | org_admin: permission audit |
@@ -47,8 +47,7 @@ Access changes take effect at the user's next sign-in or token refresh (ID token
 
 | Setting | Default | Rule |
 |---|---|---|
-| `faceMode` | `off` in IL, TX, WA, CO, NY, OR, CA; `capture` elsewhere | `match` is refused in IL |
-| `watchlistEnabled` | false | Needs `faceMode: match`; refused in IL |
+| `faceMode` | `off` in IL, TX, WA, CO, NY, OR, CA; `capture` elsewhere | `off` or `capture` only; `match` (facial recognition) is refused everywhere |
 | `plateReadsEnabled` | false | |
 | `decisionWindowHours` | 24 | 1 to 72 (staging hard-expires at 72 h) |
 | `evidenceRetentionDays` | 365 | 30 to 3650 |
@@ -59,3 +58,17 @@ Access changes take effect at the user's next sign-in or token refresh (ID token
 | `cadEndpointUrl`, `cadSecretArn`, `cadAgencyName` | unset | HTTPS only; the secret (under `kinga/cad/`) signs pushes with HMAC-SHA256 |
 
 These defaults are an engineering summary for counsel, not legal advice.
+
+## Clearance levels
+
+Roles map onto the clearance ladder in the final app and security spec (`clearanceOf` in `src/domain/rbac.ts`). A user's level is the highest of their roles.
+
+| Clearance | Roles |
+| --- | --- |
+| L5 Owner | `platform_admin`, `org_admin` |
+| L4 Regional | `regional_manager` |
+| L3 Store manager | `store_manager` |
+| L2 Loss prevention | `monitor` (can use Watch Mode) |
+| L1 Associate | `staff` |
+| Law enforcement | `police` (per-case access) |
+| Auditor | `auditor` (read-only audit log) |

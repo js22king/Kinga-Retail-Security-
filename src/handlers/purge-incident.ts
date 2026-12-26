@@ -8,6 +8,8 @@ import { deletePartition, isConditionalFailure } from '../lib/ddb-util.js';
 import { deleteAllVersions, stagingPrefix } from '../lib/evidence.js';
 import { deleteIncidentRecord, getIncident, unlinkDevices } from '../lib/incidents.js';
 import { log } from '../lib/log.js';
+import { deleteTrackData } from '../lib/tracks.js';
+import { sendEdge } from '../lib/edge.js';
 import { moduleCommandTopic } from '../domain/topics.js';
 import type { IncidentRecord, PurgeOutcome } from '../domain/incident.js';
 
@@ -58,6 +60,10 @@ export async function handler(input: PurgeInput) {
     });
 
   await stopPremiumTracking(incident);
+  // The AI track (appearance signature, path, keyframe refs) and viewer sessions go too; the edge
+  // box is told to stop and drop anything it holds for this incident.
+  await deleteTrackData(incidentId);
+  await sendEdge(incident.storeId, { type: 'stop', incidentId }).catch((err) => log('warn', 'edge stop failed', { incidentId, error: (err as Error).message }));
   await unlinkDevices(incident);
 
   const objects = await deleteAllVersions(env('STAGING_BUCKET'), stagingPrefix(incidentId));

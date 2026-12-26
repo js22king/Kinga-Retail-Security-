@@ -6,6 +6,7 @@ import { useData } from '../hooks';
 import { useSession } from '../session';
 import { Card, ErrorBanner, Loading, SeverityChip, StatusChip } from '../components/ui';
 import LiveMap from '../components/LiveMap';
+import TrackingPanel from '../components/TrackingPanel';
 import { STATE_LABEL, TRIGGER_LABEL, money, timeAgo } from '../format';
 
 const ACTION_LABEL: Record<IncidentAction, string> = {
@@ -24,7 +25,7 @@ export default function IncidentDetail() {
   const [items, setItems] = useState<ItemTaken[]>([]);
   const [ack, setAck] = useState(false);
 
-  useEffect(() => { if (loc.hash === '#map') document.getElementById('map')?.scrollIntoView({ behavior: 'smooth' }); }, [loc.hash, inc?.track]);
+  useEffect(() => { if (loc.hash === '#tracking') document.getElementById('tracking')?.scrollIntoView({ behavior: 'smooth' }); if (loc.hash === '#map') document.getElementById('map')?.scrollIntoView({ behavior: 'smooth' }); }, [loc.hash, inc?.track]);
 
   async function act(action: IncidentAction, body?: { reason?: string; itemsTaken?: ItemTaken[] }) {
     setBusy(true); setActionErr(null);
@@ -55,14 +56,16 @@ export default function IncidentDetail() {
           <h1>{inc.item?.description ?? `Module ${inc.moduleId}`}</h1>
           <p>{inc.storeName} · {inc.zone}{inc.displayId ? ` · Display ${inc.displayId}` : ''} · opened {timeAgo(inc.openedAt)}</p>
         </div>
-        <div className="row"><SeverityChip s={inc.severity} /><StatusChip color="var(--gold)" label={STATE_LABEL[inc.state]} /></div>
+        <div className="row"><SeverityChip s={inc.severity} /><StatusChip color="var(--accent)" label={STATE_LABEL[inc.state]} /></div>
       </div>
       <ErrorBanner error={actionErr} />
 
       <div className="grid">
+        <div id="tracking" className="span-12" style={{ height: 0 }} aria-hidden />
+        <TrackingPanel incidentId={inc.id} storeId={inc.storeId} openedAt={inc.openedAt} active={['open', 'identifying', 'tracking', 'stolen'].includes(inc.state)} />
         <Card className="span-4" title="Decision" sub={inc.decisionDeadline ? `Auto-purges ${new Date(inc.decisionDeadline).toLocaleString()} if undecided` : 'Data stays temporary until someone commits it'}>
           {!inc.acknowledged && can('decideIncidents') && ['open', 'identifying', 'tracking'].includes(inc.state) && (
-            <button className="btn btn-gold" style={{ width: '100%', marginBottom: 10 }} disabled={busy} onClick={async () => {
+            <button className="btn btn-primary" style={{ width: '100%', marginBottom: 10 }} disabled={busy} onClick={async () => {
               setBusy(true); setActionErr(null);
               try { const r = await api.acknowledge(id); if (r) setData(r); } catch (e) { setActionErr((e as Error).message); } finally { setBusy(false); }
             }}>Acknowledge</button>
@@ -70,7 +73,7 @@ export default function IncidentDetail() {
           {allowed.length === 0 ? <div className="muted">No actions available for your role in this state.</div> : (
             <div className="stack" style={{ gap: 10 }}>
               {others.map((a) => (
-                <button key={a} className={`btn ${a === 'confirm_subject' || a === 'recovered' ? 'btn-gold' : ''}`} disabled={busy} onClick={() => act(a)}>{ACTION_LABEL[a]}</button>
+                <button key={a} className={`btn ${a === 'confirm_subject' || a === 'recovered' ? 'btn-primary' : ''}`} disabled={busy} onClick={() => act(a)}>{ACTION_LABEL[a]}</button>
               ))}
               {canStolen && (
                 <button className="btn btn-danger" disabled={busy} onClick={openStolen}>Stolen…</button>
@@ -86,7 +89,7 @@ export default function IncidentDetail() {
           <table className="table">
             <tbody>
               <tr><td className="muted">Trigger</td><td>{TRIGGER_LABEL[inc.trigger as keyof typeof TRIGGER_LABEL] ?? inc.trigger}{inc.likelyDeadBattery && <span className="chip" style={{ marginLeft: 8 }}>Likely dead battery</span>}</td></tr>
-              <tr><td className="muted">Module</td><td className="mono">{inc.moduleId} <span className={`chip ${inc.tier === 'premium' ? 'chip-gold' : ''}`}>{inc.tier === 'premium' ? 'Premium · GPS' : 'Standard · BLE'}</span></td></tr>
+              <tr><td className="muted">Module</td><td className="mono">{inc.moduleId} <span className={`chip ${inc.tier === 'premium' ? 'chip-accent' : ''}`}>{inc.tier === 'premium' ? 'Premium · GPS' : 'Standard · BLE'}</span></td></tr>
               {inc.item && <tr><td className="muted">Item</td><td>{inc.item.description} <span className="muted mono">{inc.item.sku}</span>{inc.item.unitPrice ? ` · ${money(inc.item.unitPrice)}` : ''}</td></tr>}
               {inc.policeCaseNumber && <tr><td className="muted">Police case</td><td>{inc.agency} · {inc.policeCaseNumber}</td></tr>}
               {inc.liveShareUrl && <tr><td className="muted">Police live link</td><td><a href={inc.liveShareUrl} target="_blank" rel="noreferrer">{inc.liveShareUrl}</a> <span className="small muted">(view only, time-limited)</span></td></tr>}

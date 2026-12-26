@@ -15,7 +15,10 @@
     "test:watch": "vitest",
     "synth": "cdk synth --quiet",
     "deploy": "cdk deploy",
-    "diff": "cdk diff"
+    "diff": "cdk diff",
+    "create-admin": "tsx scripts/create-admin.ts",
+    "setup-push": "tsx scripts/setup-push.ts",
+    "provision-edge": "tsx scripts/provision-edge.ts"
   },
   "dependencies": {
     "@aws-sdk/client-apigatewaymanagementapi": "^3.1185.0",
@@ -24,21 +27,27 @@
     "@aws-sdk/client-eventbridge": "^3.1185.0",
     "@aws-sdk/client-iot": "^3.1185.0",
     "@aws-sdk/client-iot-data-plane": "^3.1185.0",
+    "@aws-sdk/client-kinesis-video": "^3.1189.0",
+    "@aws-sdk/client-kinesis-video-archived-media": "^3.1189.0",
     "@aws-sdk/client-kms": "^3.1185.0",
     "@aws-sdk/client-location": "^3.1185.0",
     "@aws-sdk/client-s3": "^3.1185.0",
     "@aws-sdk/client-secrets-manager": "^3.1185.0",
     "@aws-sdk/client-sfn": "^3.1185.0",
+    "@aws-sdk/client-sns": "^3.1197.0",
     "@aws-sdk/lib-dynamodb": "^3.1185.0",
     "@aws-sdk/s3-request-presigner": "^3.1185.0",
     "aws-jwt-verify": "^5.2.1",
     "csv-parse": "^6.1.0",
     "exceljs": "^4.4.0",
-    "ulid": "^3.0.1"
+    "ulid": "^3.0.1",
+    "web-push": "^4.0.0"
   },
   "devDependencies": {
+    "@aws-sdk/client-cloudformation": "^3.1185.0",
     "@types/aws-lambda": "^8.10.164",
     "@types/node": "^22.10.0",
+    "@types/web-push": "^3.6.4",
     "aws-cdk": "^2.1149.0",
     "aws-cdk-lib": "^2.278.0",
     "aws-sdk-client-mock": "^4.1.0",

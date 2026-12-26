@@ -45,3 +45,7 @@ npx cdk deploy -c stage=prod      # prod: compliance mode, tables and buckets re
 After deploying: create the first organization as a platform admin (`POST /orgs`), create stores, invite users and grant roles, then register modules with their Ed25519 public keys.
 
 Before production: move the evidence vault to its own AWS account, get counsel's sign-off on face mode, plate reads and signage per state, and replace the battery model's placeholder figures with the hardware's measured current draw.
+
+## First admin account
+
+After the first deploy, create the platform admin once with `npm run create-admin -- --username jking --email <your email>`. See [docs/admin-setup.md](docs/admin-setup.md).

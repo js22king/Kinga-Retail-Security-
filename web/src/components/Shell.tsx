@@ -4,7 +4,7 @@ import { DEMO_LABEL, ROLE_LABEL, useSession, type DemoKey } from '../session';
 import { api, usingMock } from '../api/client';
 import AlertCenter from './AlertCenter';
 import { GROUP_LABEL, type Group } from '../rbac';
-import { IconDashboard, IconMap, IconModule, IconMoon, IconSettings, IconSun, IconVault } from './icons';
+import { IconCamera, IconDashboard, IconMap, IconModule, IconMoon, IconSettings, IconSun, IconVault } from './icons';
 
 function ThemeToggle() {
   const { theme, toggle } = useTheme();
@@ -38,7 +38,7 @@ function Header() {
             </select>
           </label>
         ) : (
-          <span className="chip chip-gold" title={session.groups.map((g) => GROUP_LABEL[g as Group] ?? g).join(', ')}>{session.name.split(' ')[0]} · {ROLE_LABEL[session.role]}</span>
+          <span className="chip chip-accent" title={session.groups.map((g) => GROUP_LABEL[g as Group] ?? g).join(', ')}>{session.name.split(' ')[0]} · {ROLE_LABEL[session.role]}</span>
         )}
         <ThemeToggle />
       </div>
@@ -53,6 +53,7 @@ function BottomNav() {
   const items = [
     { to: '/', label: 'Dashboard', icon: <IconDashboard />, end: true, badge: unacked },
     { to: '/map', label: 'Store map', icon: <IconMap /> },
+    { to: '/cameras', label: 'Cameras', icon: <IconCamera /> },
     { to: '/modules', label: 'Modules', icon: <IconModule /> },
     { to: '/evidence', label: 'Evidence', icon: <IconVault /> },
     { to: '/settings', label: 'Settings', icon: <IconSettings /> },
@@ -79,7 +80,7 @@ export default function Shell() {
       <main className="main">
         {usingMock && (
           <div className="banner" role="note">
-            <span className="chip chip-gold">Demo data</span>
+            <span className="chip chip-accent">Demo data</span>
             <span className="small">No backend URL is set, so this preview runs on sample data. Set VITE_API_URL to connect the live API.</span>
           </div>
         )}

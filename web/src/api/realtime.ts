@@ -13,8 +13,17 @@ const RANK = { low: 0, medium: 1, high: 2, critical: 3 } as const;
 
 export interface AlertEvent { incident: Incident; reason: 'new' | 'escalated' }
 /** A pushed event that isn't an incident (Battery Low, Transfer Overdue, ...). */
-export interface Notice { type: string; text: string; storeId?: string; at: string }
+export interface Notice { type: string; text: string; storeId?: string; at: string; incidentId?: string; urgent?: boolean }
 export type LiveStatus = 'live' | 'polling' | 'reconnecting';
+
+/* Last known link status, shared so the dashboard's status strip can show it without opening a second socket. */
+let currentStatus: LiveStatus = 'polling';
+const statusListeners = new Set<() => void>();
+export const liveStatus = {
+  get: () => currentStatus,
+  subscribe: (fn: () => void) => { statusListeners.add(fn); return () => { statusListeners.delete(fn); }; },
+};
+function publishStatus(s: LiveStatus) { currentStatus = s; statusListeners.forEach((fn) => fn()); }
 
 interface PushMessage { type: string; source: string; at: string; detail?: Record<string, unknown> }
 
@@ -23,8 +32,18 @@ function noticeText(m: PushMessage): string {
   if (m.type === 'Battery Low') return `Battery low on ${d.moduleId ?? 'a module'}${d.batteryPct !== undefined ? ` (${d.batteryPct}%)` : ''}`;
   if (m.type === 'Transfer Overdue') return `Transfer ${d.transferId ?? ''} is overdue`.replace('  ', ' ');
   if (m.type === 'Transfer Module Misrouted') return `Module ${d.moduleId ?? ''} on transfer ${d.transferId ?? ''} was seen at the wrong store`;
+  if (m.type === 'Alarm Alert') return `${d.escalation ? 'Escalated: ' : ''}alarm in ${d.zone ?? 'the store'}. AI is tracking the subject on camera ${d.primaryCameraId ?? ''}. Watch live.`.replace(' .', '.');
+  if (m.type === 'Keep Distance Notice') return `Security alert in ${d.zone ?? 'the store'}. Do not approach or follow anyone. Keep your distance.`;
+  if (m.type === 'Geofence Approach') return `Subject is ${d.distanceM} m from ${d.zone}${d.primaryCameraId ? ` (camera ${d.primaryCameraId})` : ''}`;
+  if (m.type === 'Geofence Breach') return `Subject entered ${d.zone}${d.primaryCameraId ? ` (camera ${d.primaryCameraId})` : ''}`;
+  if (m.type === 'Backtrack Complete') return `Path traced back to the ${d.entryKind === 'parking' ? 'parking lot' : d.entryKind === 'entrance' ? 'entrance' : 'earliest sighting'}${d.vehicleFound ? ', vehicle found' : ''}`;
+  if (m.type === 'Edge Box Offline') return `Video box ${d.edgeId ?? ''} went offline. Cameras keep recording, but AI tracking is paused${Array.isArray(d.openIncidents) && d.openIncidents.length ? ` for ${d.openIncidents.length} open incident${d.openIncidents.length > 1 ? 's' : ''}` : ''}.`.replace('  ', ' ');
+  if (m.type === 'Edge Box Online') return `Video box ${d.edgeId ?? ''} is back online${d.resumed ? `. AI tracking resumed for ${d.resumed} open incident${Number(d.resumed) > 1 ? 's' : ''}` : ''}.`.replace('  ', ' ');
   return m.type;
 }
+const URGENT = new Set(['Alarm Alert', 'Geofence Breach', 'Keep Distance Notice']);
+/** Incident events that are notices in their own right (the rest just refresh the incident list). */
+const INCIDENT_NOTICES = new Set(['Alarm Alert', 'Keep Distance Notice', 'Geofence Approach', 'Geofence Breach', 'Backtrack Complete']);
 
 /** Opens the push socket; reconnects with a fresh token and backoff. Returns a closer. */
 function connectPush(onMessage: (m: PushMessage) => void, onStatus: (s: LiveStatus) => void): () => void {
@@ -93,9 +112,12 @@ export function subscribeIncidents(
   const stopPush = connectPush((m) => {
     const sid = m.detail?.storeId as string | undefined;
     if (sid && !storeIds.includes(sid)) return;
-    if (m.source === 'kinga.incidents') tick();
-    else onNotice?.({ type: m.type, text: noticeText(m), storeId: sid, at: m.at });
-  }, (s) => { live = s === 'live'; onStatus?.(s); });
+    if (m.source === 'kinga.incidents') {
+      if (m.type === 'Track Updated') return;
+      tick();
+      if (INCIDENT_NOTICES.has(m.type)) onNotice?.({ type: m.type, text: noticeText(m), storeId: sid, at: m.at, incidentId: m.detail?.incidentId as string | undefined, urgent: URGENT.has(m.type) });
+    } else onNotice?.({ type: m.type, text: noticeText(m), storeId: sid, at: m.at, urgent: m.type === 'Edge Box Offline' });
+  }, (s) => { live = s === 'live'; publishStatus(s); onStatus?.(s); });
 
   const wake = () => { if (!document.hidden) tick(); };
   document.addEventListener('visibilitychange', wake);

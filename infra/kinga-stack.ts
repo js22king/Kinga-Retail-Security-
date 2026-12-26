@@ -25,6 +25,8 @@ import * as sqs from 'aws-cdk-lib/aws-sqs';
 import { AwsCustomResource, AwsCustomResourcePolicy, PhysicalResourceId } from 'aws-cdk-lib/custom-resources';
 import { Construct } from 'constructs';
 import { Data } from './data.js';
+import { Tls13Edge } from './tls13.js';
+import * as dynamodb from 'aws-cdk-lib/aws-dynamodb';
 import { ROLES } from '../src/domain/rbac.js';
 import { RECOVERY_WINDOW_SECONDS } from '../src/handlers/incident-steps.js';
 
@@ -107,6 +109,7 @@ export class KingaStack extends Stack {
     const ingestHeartbeat = fn('ingest-heartbeat');
     const ingestLocation = fn('ingest-location');
     const ingestGateway = fn('ingest-gateway-status');
+    const gatewayOffline = fn('gateway-offline');
     const watchdog = fn('heartbeat-watchdog', { timeout: Duration.seconds(55) });
     const batteryEstimate = fn('battery-estimate', { timeout: Duration.minutes(15), memorySize: 1024 });
 
@@ -130,10 +133,61 @@ export class KingaStack extends Stack {
     const auditApi = fn('audit-api', { timeout: Duration.seconds(29) });
     const auditAnchor = fn('audit-anchor', { timeout: Duration.minutes(5) });
     const meApi = fn('me-api', { timeout: Duration.seconds(29) });
+    const camerasApi = fn('cameras-api', { timeout: Duration.seconds(29) });
+    // Camera map, AI tracking, alert routing and multi-viewer (see docs/camera-map-and-tracking.md).
+    const spatialApi = fn('spatial-api', { timeout: Duration.seconds(29), memorySize: 1024 });
+    const trackingApi = fn('tracking-api', { timeout: Duration.seconds(29) });
+    const alarmDispatch = fn('alarm-dispatch', { timeout: Duration.seconds(30), memorySize: 1024 });
+    const ingestDetections = fn('ingest-detections', { timeout: Duration.seconds(30), memorySize: 1024 });
+    const alertEscalation = fn('alert-escalation', { timeout: Duration.seconds(55) });
+    // Phone push (docs/push-notifications.md). Native platform apps and VAPID keys come from scripts/setup-push.ts.
+    const pushEnv = {
+      VAPID_SECRET_ARN: (this.node.tryGetContext('vapidSecretName') as string | undefined) ?? `kinga/push/vapid-${props.stage}`,
+      APNS_PLATFORM_ARN: (this.node.tryGetContext('apnsPlatformArn') as string | undefined) ?? '',
+      FCM_PLATFORM_ARN: (this.node.tryGetContext('fcmPlatformArn') as string | undefined) ?? '',
+    };
+    const edgeStatus = fn('edge-status', { timeout: Duration.seconds(30) });
+    const pushApi = fn('push-api', { env: pushEnv });
+    const pushDelivery = fn('push-delivery', { timeout: Duration.seconds(30), env: pushEnv });
 
     // ---------- Permissions (least privilege per function) ----------
     const t = data;
-    const openers = [ingestAlert, ingestLocation, watchdog];
+    t.cameras.grantReadWriteData(camerasApi);
+    t.incidents.grantReadData(camerasApi);
+    for (const tbl of [t.stores, t.auditLog, t.auditHeads]) tbl.grantReadWriteData(camerasApi);
+    camerasApi.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['kinesisvideo:GetDataEndpoint', 'kinesisvideo:GetHLSStreamingSessionURL'],
+      resources: [`arn:${this.partition}:kinesisvideo:${this.region}:${this.account}:stream/kinga-*/*`],
+    }));
+    // Camera map and tracking.
+    for (const f of [spatialApi, trackingApi, alarmDispatch, ingestDetections]) {
+      t.cameras.grantReadWriteData(f);
+      t.stores.grantReadWriteData(f);
+      t.incidents.grantReadData(f);
+      for (const tbl of [t.auditLog, t.auditHeads, t.storeFeed]) tbl.grantReadWriteData(f);
+    }
+    for (const f of [spatialApi, alarmDispatch, ingestDetections]) for (const tbl of [t.gateways, t.sightings, t.devices]) tbl.grantReadData(f);
+    for (const f of [spatialApi, alarmDispatch]) t.connections.grantReadData(f);
+    for (const f of [trackingApi, alarmDispatch, ingestDetections, alertEscalation, purge, commit]) t.tracks.grantReadWriteData(f);
+    for (const f of [trackingApi, purge]) t.viewers.grantReadWriteData(f);
+    for (const f of [pushApi, pushDelivery]) {
+      t.pushDevices.grantReadWriteData(f);
+      t.userPrefs.grantReadData(f);
+      f.addToRolePolicy(new iam.PolicyStatement({ actions: ['secretsmanager:GetSecretValue'], resources: [`arn:${this.partition}:secretsmanager:${this.region}:${this.account}:secret:kinga/push/*`] }));
+      f.addToRolePolicy(new iam.PolicyStatement({ actions: ['sns:Publish', 'sns:DeleteEndpoint'], resources: [`arn:${this.partition}:sns:${this.region}:${this.account}:endpoint/*`] }));
+    }
+    pushApi.addToRolePolicy(new iam.PolicyStatement({ actions: ['sns:CreatePlatformEndpoint'], resources: [`arn:${this.partition}:sns:${this.region}:${this.account}:app/*`] }));
+    for (const tbl of [t.auditLog, t.auditHeads]) tbl.grantReadWriteData(pushDelivery);
+    for (const tbl of [t.incidents, t.auditLog, t.auditHeads]) tbl.grantReadWriteData(alertEscalation);
+    trackingApi.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['kinesisvideo:GetDataEndpoint', 'kinesisvideo:GetHLSStreamingSessionURL'],
+      resources: [`arn:${this.partition}:kinesisvideo:${this.region}:${this.account}:stream/kinga-*/*`],
+    }));
+    const edgePublish = new iam.PolicyStatement({ actions: ['iot:Publish'], resources: [`arn:${this.partition}:iot:${this.region}:${this.account}:topic/stores/*/edge/*/command`] });
+    for (const f of [alarmDispatch, ingestDetections, purge, steps, edgeStatus]) f.addToRolePolicy(edgePublish);
+    for (const tbl of [t.stores, t.auditLog, t.auditHeads, t.storeFeed]) tbl.grantReadWriteData(edgeStatus);
+    for (const tbl of [t.incidents, t.tracks]) tbl.grantReadData(edgeStatus);
+    const openers = [ingestAlert, ingestLocation, watchdog, gatewayOffline, ingestGateway];
     for (const f of openers) {
       for (const tbl of [t.devices, t.incidents, t.incidentEvents, t.locks, t.stores, t.assignments, t.inventory]) tbl.grantReadWriteData(f);
     }
@@ -142,6 +196,8 @@ export class KingaStack extends Stack {
     t.locks.grantReadWriteData(ingestHeartbeat);
     t.breadcrumbs.grantWriteData(ingestLocation);
     t.gateways.grantReadWriteData(ingestGateway);
+    t.gateways.grantReadWriteData(gatewayOffline);
+    bus.grantPutEventsTo(gatewayOffline);
     t.devices.grantReadWriteData(batteryEstimate);
     t.batteryHistory.grantReadData(batteryEstimate);
     t.stores.grantReadData(batteryEstimate);
@@ -160,7 +216,7 @@ export class KingaStack extends Stack {
     t.auditLog.grantReadData(auditApi);
     t.auditHeads.grantReadData(auditAnchor);
     // Live feed writers.
-    for (const f of [ingestAlert, ingestLocation, ingestHeartbeat, ingestGateway, watchdog]) t.storeFeed.grantWriteData(f);
+    for (const f of [ingestAlert, ingestLocation, ingestHeartbeat, ingestGateway, gatewayOffline, watchdog]) t.storeFeed.grantWriteData(f);
     for (const f of [purge, commit]) {
       t.incidentEvents.grantReadWriteData(f);
       t.breadcrumbs.grantReadWriteData(f);
@@ -249,8 +305,9 @@ export class KingaStack extends Stack {
     stateMachine.grantStartExecution(ingestAlert);
     stateMachine.grantStartExecution(ingestLocation);
     stateMachine.grantStartExecution(watchdog);
+    stateMachine.grantStartExecution(gatewayOffline);
     stateMachine.grantTaskResponse(incidentsApi);
-    for (const f of [ingestAlert, ingestLocation, watchdog]) f.addEnvironment('INCIDENT_STATE_MACHINE_ARN', stateMachine.stateMachineArn);
+    for (const f of [ingestAlert, ingestLocation, watchdog, gatewayOffline]) f.addEnvironment('INCIDENT_STATE_MACHINE_ARN', stateMachine.stateMachineArn);
 
     // ---------- IoT Core rules ----------
     const deliveryRole = new iam.Role(this, 'FirehoseRole', { assumedBy: new iam.ServicePrincipal('firehose.amazonaws.com') });
@@ -291,7 +348,30 @@ export class KingaStack extends Stack {
     rule('AlertRule', "SELECT *, topic() AS topic FROM 'stores/+/+/+/alert'", ingestAlert, true);
     rule('HeartbeatRule', "SELECT *, topic() AS topic FROM 'stores/+/modules/+/heartbeat'", ingestHeartbeat, true);
     rule('LocationRule', "SELECT *, topic() AS topic FROM 'stores/+/modules/+/location'", ingestLocation, true);
-    rule('GatewayStatusRule', "SELECT *, topic() AS topic FROM 'stores/+/gateways/+/status'", ingestGateway, false);
+    // Edge video box: person/vehicle detections, only for active incidents. Not archived (appearance vectors).
+    rule('EdgeDetectionsRule', "SELECT *, topic() AS topic FROM 'stores/+/edge/+/detections'", ingestDetections, false);
+    // Edge video box certificate policy. Things are named kinga-edge-{storeId}-{edgeId} with attributes
+    // storeId and edgeId (scripts/provision-edge.ts), so a box can only use its own store's topics.
+    const edgeAttr = (k: string) => `\${iot:Connection.Thing.Attributes[${k}]}`;
+    const topicArn = (kind: 'topic' | 'topicfilter', rest: string) => `arn:${this.partition}:iot:${this.region}:${this.account}:${kind}/stores/${edgeAttr('storeId')}/edge/${rest}`;
+    new iot.CfnPolicy(this, 'EdgeBoxPolicy', {
+      policyName: `kinga-edge-box-${props.stage}`,
+      policyDocument: {
+        Version: '2012-10-17',
+        Statement: [
+          { Effect: 'Allow', Action: 'iot:Connect', Resource: `arn:${this.partition}:iot:${this.region}:${this.account}:client/\${iot:Connection.Thing.ThingName}`, Condition: { Bool: { 'iot:Connection.Thing.IsAttached': 'true' } } },
+          { Effect: 'Allow', Action: 'iot:Publish', Resource: [topicArn('topic', `${edgeAttr('edgeId')}/detections`), topicArn('topic', `${edgeAttr('edgeId')}/status`)] },
+          { Effect: 'Allow', Action: 'iot:Subscribe', Resource: topicArn('topicfilter', '+/command') },
+          { Effect: 'Allow', Action: 'iot:Receive', Resource: topicArn('topic', '*/command') },
+        ],
+      },
+    });
+    // Edge box online / offline (its MQTT Last Will): dashboard notice, and open incidents re-sent when it returns.
+    rule('EdgeStatusRule', "SELECT *, topic() AS topic FROM 'stores/+/edge/+/status'", edgeStatus, true);
+    rule('GatewayStatusRule', "SELECT *, topic() AS topic FROM 'stores/+/gateways/+/status' WHERE isUndefined(state) OR state <> 'offline'", ingestGateway, false);
+    // MQTT Last Will: gateways register {"state":"offline"} (retained) on their status topic, so a
+    // dropped connection alerts immediately instead of after the 5-minute silence check.
+    rule('GatewayOfflineRule', "SELECT *, topic() AS topic FROM 'stores/+/gateways/+/status' WHERE state = 'offline'", gatewayOffline, true);
 
     // Geofence exits from Amazon Location Service (default bus) feed the same ingest Lambda.
     new events.Rule(this, 'GeofenceExit', {
@@ -300,6 +380,7 @@ export class KingaStack extends Stack {
     });
 
     new events.Rule(this, 'WatchdogSchedule', { schedule: events.Schedule.rate(Duration.minutes(1)), targets: [new targets.LambdaFunction(watchdog)] });
+    new events.Rule(this, 'AlertEscalation', { schedule: events.Schedule.rate(Duration.minutes(1)), targets: [new targets.LambdaFunction(alertEscalation)] });
     new events.Rule(this, 'TransitCheck', { schedule: events.Schedule.rate(Duration.minutes(15)), targets: [new targets.LambdaFunction(transitCheck)] });
     new events.Rule(this, 'AuditAnchorNightly', { schedule: events.Schedule.cron({ minute: '30', hour: '6' }), targets: [new targets.LambdaFunction(auditAnchor)] });
     new events.Rule(this, 'BatteryNightly', { schedule: events.Schedule.cron({ minute: '15', hour: '7' }), targets: [new targets.LambdaFunction(batteryEstimate)] });
@@ -307,24 +388,52 @@ export class KingaStack extends Stack {
     // ---------- Users and roles ----------
     const userPool = new cognito.UserPool(this, 'Users', {
       selfSignUpEnabled: false,
-      signInAliases: { email: true },
+      // Sign in with a username (e.g. jking) or the account's email address.
+      signInAliases: { username: true, email: true },
+      signInCaseSensitive: false,
       mfa: cognito.Mfa.REQUIRED,
       mfaSecondFactor: { otp: true, sms: false },
       passwordPolicy: { minLength: 12, requireSymbols: true },
       accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
       featurePlan: cognito.FeaturePlan.PLUS,
+      // Passkeys (FIDO2/WebAuthn) as a first factor, required for L4 and L5 by the app (spec MFA table).
+      signInPolicy: { allowedFirstAuthFactors: { password: true, passkey: true } },
+      passkeyRelyingPartyId: this.node.tryGetContext('webDomain') as string | undefined,
+      passkeyUserVerification: cognito.PasskeyUserVerification.REQUIRED,
       customAttributes: {
         orgId: new cognito.StringAttribute({ mutable: true, maxLen: 64 }),
         stores: new cognito.StringAttribute({ mutable: true, maxLen: 2048 }),
       },
       removalPolicy: prod ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY,
     });
+    // A passkey with user verification satisfies required MFA on its own (Cognito
+    // FactorConfiguration MULTI_FACTOR_WITH_USER_VERIFICATION). TOTP stays as the backup factor.
+    new AwsCustomResource(this, 'PasskeyCountsAsMfa', {
+      onUpdate: {
+        service: 'CognitoIdentityServiceProvider',
+        action: 'setUserPoolMfaConfig',
+        parameters: {
+          UserPoolId: userPool.userPoolId,
+          MfaConfiguration: 'ON',
+          SoftwareTokenMfaConfiguration: { Enabled: true },
+          WebAuthnConfiguration: {
+            ...(this.node.tryGetContext('webDomain') ? { RelyingPartyId: this.node.tryGetContext('webDomain') } : {}),
+            UserVerification: 'required',
+            FactorConfiguration: 'MULTI_FACTOR_WITH_USER_VERIFICATION',
+          },
+        },
+        physicalResourceId: PhysicalResourceId.of('passkey-mfa'),
+      },
+      policy: AwsCustomResourcePolicy.fromSdkCalls({ resources: [userPool.userPoolArn] }),
+      installLatestAwsSdk: true,
+    });
     for (const role of ROLES) new cognito.CfnUserPoolGroup(this, `Group-${role}`, { userPoolId: userPool.userPoolId, groupName: role });
     // Users can read but never write their own tenant or store scope.
     const readAttrs = new cognito.ClientAttributes().withStandardAttributes({ email: true, emailVerified: true }).withCustomAttributes('orgId', 'stores');
     const writeAttrs = new cognito.ClientAttributes().withStandardAttributes({ email: true });
     const client = userPool.addClient('WebClient', {
-      authFlows: { userSrp: true },
+      // user: choice-based sign-in (passkey or password + TOTP).
+      authFlows: { userSrp: true, user: true },
       readAttributes: readAttrs,
       writeAttributes: writeAttrs,
       accessTokenValidity: Duration.minutes(60),
@@ -332,7 +441,8 @@ export class KingaStack extends Stack {
       refreshTokenValidity: Duration.days(1),
       preventUserExistenceErrors: true,
     });
-    for (const f of [adminApi, analyticsApi]) f.addEnvironment('USER_POOL_ID', userPool.userPoolId);
+    for (const f of [adminApi, analyticsApi, spatialApi, alarmDispatch]) f.addEnvironment('USER_POOL_ID', userPool.userPoolId);
+    for (const f of [spatialApi, alarmDispatch]) f.addToRolePolicy(new iam.PolicyStatement({ actions: ['cognito-idp:ListUsersInGroup'], resources: [userPool.userPoolArn] }));
     adminApi.addToRolePolicy(new iam.PolicyStatement({
       actions: ['cognito-idp:AdminGetUser', 'cognito-idp:AdminCreateUser', 'cognito-idp:AdminUpdateUserAttributes', 'cognito-idp:AdminAddUserToGroup', 'cognito-idp:AdminRemoveUserFromGroup', 'cognito-idp:AdminListGroupsForUser'],
       resources: [userPool.userPoolArn],
@@ -358,6 +468,10 @@ export class KingaStack extends Stack {
       [transfersApi, ['POST /orgs/{orgId}/transfers', 'GET /orgs/{orgId}/transfers', 'GET /transfers/{transferId}', 'POST /transfers/{transferId}/receive', 'POST /transfers/{transferId}/cancel']],
       [otaApi, ['POST /orgs/{orgId}/firmware', 'POST /orgs/{orgId}/firmware/{firmwareId}/ready', 'GET /orgs/{orgId}/firmware', 'POST /orgs/{orgId}/ota/deployments', 'GET /orgs/{orgId}/ota/deployments', 'GET /ota/deployments/{deploymentId}', 'POST /ota/deployments/{deploymentId}/cancel']],
       [mapApi, ['PUT /stores/{storeId}/floor-plan', 'PUT /stores/{storeId}/gateways/{gatewayId}', 'GET /stores/{storeId}/map', 'GET /stores/{storeId}/locate', 'GET /stores/{storeId}/feed']],
+      [camerasApi, ['GET /stores/{storeId}/cameras', 'PUT /stores/{storeId}/cameras/{cameraId}']],
+      [spatialApi, ['GET /stores/{storeId}/camera-map', 'PUT /stores/{storeId}/camera-map', 'PUT /stores/{storeId}/cameras/{cameraId}/placement', 'POST /stores/{storeId}/camera-map/auto-setup', 'POST /stores/{storeId}/camera-map/resolve', 'GET /stores/{storeId}/shifts', 'PUT /stores/{storeId}/shifts', 'GET /stores/{storeId}/on-duty']],
+      [pushApi, ['GET /push/config', 'GET /me/devices', 'POST /me/devices', 'DELETE /me/devices/{id}', 'POST /me/devices/{id}/test']],
+      [trackingApi, ['GET /incidents/{incidentId}/track', 'POST /incidents/{incidentId}/viewers', 'PUT /incidents/{incidentId}/viewers/{viewerId}', 'DELETE /incidents/{incidentId}/viewers/{viewerId}', 'GET /incidents/{incidentId}/viewers']],
       [auditApi, ['GET /orgs/{orgId}/audit', 'GET /incidents/{incidentId}/custody']],
       [analyticsApi, ['GET /orgs/{orgId}/analytics/overview', 'GET /orgs/{orgId}/analytics/handoffs', 'GET /orgs/{orgId}/analytics/recovered', 'GET /orgs/{orgId}/analytics/mesh', 'GET /orgs/{orgId}/analytics/users']],
     ];
@@ -391,17 +505,112 @@ export class KingaStack extends Stack {
     wsBroadcast.addEnvironment('WS_ENDPOINT', wsStage.callbackUrl);
     new events.Rule(this, 'RealtimeFanout', {
       eventBus: bus,
-      eventPattern: { source: ['kinga.incidents', 'kinga.modules', 'kinga.transfers'] },
+      eventPattern: { source: ['kinga.incidents', 'kinga.modules', 'kinga.transfers', 'kinga.gateways'] },
       targets: [new targets.LambdaFunction(wsBroadcast, { retryAttempts: 2 })],
     });
     bus.grantPutEventsTo(purge);
+    for (const f of [alarmDispatch, ingestDetections, alertEscalation, edgeStatus]) bus.grantPutEventsTo(f);
+    // Every new incident: link cameras, start AI lock-on and backtracking, alert the on-duty roster.
+    new events.Rule(this, 'AlarmDispatch', {
+      eventBus: bus,
+      eventPattern: { source: ['kinga.incidents'], detailType: ['Incident Opened'] },
+      targets: [new targets.LambdaFunction(alarmDispatch, { retryAttempts: 4 })],
+    });
+    // Phone push: the same alarm events the dashboards get, as banners on registered phones.
+    new events.Rule(this, 'PushDelivery', {
+      eventBus: bus,
+      eventPattern: { source: ['kinga.incidents'], detailType: ['Alarm Alert', 'Geofence Approach', 'Geofence Breach', 'Keep Distance Notice', 'Backtrack Complete'] },
+      targets: [new targets.LambdaFunction(pushDelivery, { retryAttempts: 2, maxEventAge: Duration.minutes(5) })],
+    });
     new CfnOutput(this, 'RealtimeUrl', { value: wsStage.url });
+
+    // ---------- Alarm-to-camera (Python) and signal-loss review ----------
+    const cameraMap = new dynamodb.Table(this, 'CameraMap', {
+      partitionKey: { name: 'store_zone', type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      encryption: dynamodb.TableEncryption.CUSTOMER_MANAGED,
+      encryptionKey: data.dataKey,
+      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
+      removalPolicy: prod ? RemovalPolicy.RETAIN : RemovalPolicy.DESTROY,
+    });
+    const seenEvents = new dynamodb.Table(this, 'SeenModuleEvents', {
+      partitionKey: { name: 'event_id', type: dynamodb.AttributeType.STRING },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      encryption: dynamodb.TableEncryption.CUSTOMER_MANAGED,
+      encryptionKey: data.dataKey,
+      timeToLiveAttribute: 'ttl',
+      removalPolicy: RemovalPolicy.DESTROY,
+    });
+    const alertTopic = new sns.Topic(this, 'IncidentAlerts', { displayName: 'Kinga incident alerts', masterKey: data.dataKey, enforceSSL: true });
+    const geofenceTrigger = new lambda.Function(this, 'GeofenceTrigger', {
+      functionName: `kinga-geofence-trigger-${props.stage}`,
+      runtime: lambda.Runtime.PYTHON_3_12,
+      architecture: lambda.Architecture.ARM_64,
+      handler: 'handler.handler',
+      code: lambda.Code.fromAsset(path.join(here, '..', 'lambda', 'geofence_trigger'), { exclude: ['test_*', '__pycache__', 'requirements.txt'] }),
+      timeout: Duration.seconds(60),
+      memorySize: 1024,
+      tracing: lambda.Tracing.ACTIVE,
+      environment: {
+        CAMERA_MAP_TABLE: cameraMap.tableName,
+        SEEN_EVENTS_TABLE: seenEvents.tableName,
+        INCIDENT_BUCKET: data.stagingBucket.bucketName,
+        ALERT_TOPIC_ARN: alertTopic.topicArn,
+        EVENT_BUS_NAME: bus.eventBusName,
+        STITCH_CALLBACK_URL: `${api.apiEndpoint}/vms-callbacks`,
+        VMS_HOST_TEMPLATE: (this.node.tryGetContext('vmsHostTemplate') as string | undefined) ?? 'vms.{store}.internal',
+        VMS_CA_BUNDLE: '/opt/kinga/vms-ca.pem',
+        CLIENT_CERT: '/opt/kinga/client.pem',
+        CLIENT_KEY: '/opt/kinga/client.key',
+      },
+      logGroup: new logs.LogGroup(this, 'GeofenceTriggerLogs', { retention: logs.RetentionDays.THREE_MONTHS, removalPolicy: RemovalPolicy.DESTROY }),
+    });
+    cameraMap.grantReadData(geofenceTrigger);
+    seenEvents.grantReadWriteData(geofenceTrigger);
+    data.stagingBucket.grantPut(geofenceTrigger);
+    alertTopic.grantPublish(geofenceTrigger);
+    bus.grantPutEventsTo(geofenceTrigger);
+    geofenceTrigger.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['kinesisvideo:GetDataEndpoint', 'kinesisvideo:GetClip', 'kinesisvideo:GetHLSStreamingSessionURL'],
+      resources: [`arn:${this.partition}:kinesisvideo:${this.region}:${this.account}:stream/kinga-*/*`],
+    }));
+    geofenceTrigger.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['secretsmanager:GetSecretValue'],
+      resources: [`arn:${this.partition}:secretsmanager:${this.region}:${this.account}:secret:kinga/*`],
+    }));
+    // Modules publish {headers, body} envelopes (HMAC-signed body) on kinga/{store}/{module}/events.
+    rule('ModuleEventRule', "SELECT * FROM 'kinga/+/+/events'", geofenceTrigger, true);
+    new events.Rule(this, 'SignalLossReview', {
+      eventBus: bus,
+      eventPattern: { source: ['kinga.signal-loss'], detailType: ['Recorded Footage Review Requested'] },
+      targets: [new targets.LambdaFunction(geofenceTrigger, { retryAttempts: 2 })],
+    });
+    const findings = fn('signal-loss-findings');
+    t.incidents.grantReadWriteData(findings);
+    t.storeFeed.grantWriteData(findings);
+    new events.Rule(this, 'SignalLossFindings', {
+      eventBus: bus,
+      eventPattern: { source: ['kinga.video-review'], detailType: ['Recorded Footage Review Finished'] },
+      targets: [new targets.LambdaFunction(findings, { retryAttempts: 4 })],
+    });
+    // Signed VMS callbacks (stitch ready, review findings). No JWT: the HMAC signature authenticates.
+    api.addRoutes({ path: '/vms-callbacks', methods: [apigw.HttpMethod.POST], integration: new HttpLambdaIntegration('VmsCallbackIntegration', geofenceTrigger), authorizer: new apigw.HttpNoneAuthorizer() });
+    // The gateway status path now runs the signal-loss response.
+    t.cameras.grantReadData(ingestGateway);
+    t.sightings.grantReadData(ingestGateway);
+    bus.grantPutEventsTo(ingestGateway);
+
+    // ---------- TLS 1.3-only edge ----------
+    new Tls13Edge(this, 'Tls13', { apiEndpoint: api.apiEndpoint, realtimeUrl: wsStage.url });
+    new CfnOutput(this, 'AlertTopicArn', { value: alertTopic.topicArn });
 
     // ---------- Alarms ----------
     const alarm = (name: string, metric: cloudwatch.IMetric, threshold = 1) =>
       new cloudwatch.Alarm(this, name, { metric, threshold, evaluationPeriods: 1, treatMissingData: cloudwatch.TreatMissingData.NOT_BREACHING }).addAlarmAction(new cwActions.SnsAction(onCall));
     alarm('IotRuleDlqDepth', ruleDlq.metricApproximateNumberOfMessagesVisible({ period: Duration.minutes(1) }));
     alarm('IngestAlertErrors', ingestAlert.metricErrors({ period: Duration.minutes(1) }));
+    alarm('GeofenceTriggerErrors', geofenceTrigger.metricErrors({ period: Duration.minutes(1) }));
+    alarm('GatewayOfflineErrors', gatewayOffline.metricErrors({ period: Duration.minutes(1) }));
     alarm('PurgeFailures', purge.metricErrors({ period: Duration.minutes(5) }));
     alarm('CommitFailures', commit.metricErrors({ period: Duration.minutes(5) }));
     alarm('CadExportFailures', cadExport.metricErrors({ period: Duration.minutes(5) }));

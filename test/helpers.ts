@@ -32,6 +32,11 @@ export const TABLE_ENV = {
   SIGHTINGS_TABLE: 'sightings',
   USER_PREFS_TABLE: 'prefs',
   CONNECTIONS_TABLE: 'connections',
+  CAMERAS_TABLE: 'cameras',
+  TRACKS_TABLE: 'tracks',
+  VIEWER_SESSIONS_TABLE: 'viewers',
+  PUSH_DEVICES_TABLE: 'push-devices',
+  IOT_DATA_ENDPOINT: 'iot.example.test',
   WS_ENDPOINT: 'https://ws.example.test/live',
   USER_POOL_CLIENT_ID: 'client',
   FIRMWARE_BUCKET: 'firmware',
@@ -55,7 +60,7 @@ export function apiEvent(routeKey: string, opts: { path?: Record<string, string>
     queryStringParameters: opts.query,
     body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
     isBase64Encoded: false,
-    requestContext: { authorizer: { jwt: { claims: { sub: 'user-1', ...opts.claims }, scopes: [] } } },
+    requestContext: { authorizer: { jwt: { claims: { sub: 'user-1', auth_time: String(Math.floor(Date.now() / 1000)), ...opts.claims }, scopes: [] } } },
   } as never;
 }
 

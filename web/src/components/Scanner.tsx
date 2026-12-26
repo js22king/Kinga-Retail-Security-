@@ -56,7 +56,7 @@ export default function Scanner({ label, placeholder, onScan, formats = ['qr_cod
         </label>
         <button className="btn" type="submit">Enter</button>
         {supported && (
-          <button className="btn btn-gold" type="button" onClick={() => setCamera((c) => !c)} aria-pressed={camera}>
+          <button className="btn btn-primary" type="button" onClick={() => setCamera((c) => !c)} aria-pressed={camera}>
             {camera ? <IconX width={18} /> : <IconScan width={18} />}{camera ? 'Stop' : 'Scan'}
           </button>
         )}
