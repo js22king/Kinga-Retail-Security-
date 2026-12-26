@@ -9,6 +9,7 @@ import { appendCustody } from '../lib/custody.js';
 import { log } from '../lib/log.js';
 import { secondsUntilDeadline, type IncidentRecord, type MonitorDecision } from '../domain/incident.js';
 import { stopPremiumTracking } from './purge-incident.js';
+import { sendEdge } from '../lib/edge.js';
 
 /** After Stolen, tracking continues until someone marks the item recovered or closes the case. */
 export const RECOVERY_WINDOW_SECONDS = 30 * 24 * 60 * 60;
@@ -108,6 +109,7 @@ async function apply(incidentId: string, decision: MonitorDecision) {
     const to = decision.action === 'recovered' ? 'RECOVERED' : 'CLOSED';
     await transition(incidentId, 'STOLEN', to, { outcome: decision.action === 'recovered' ? 'recovered' : 'closed', endedAt: at, endedBy: decision.actor });
     await stopPremiumTracking(incident);
+    await sendEdge(incident.storeId, { type: 'stop', incidentId }).catch((err) => log('warn', 'edge stop failed', { incidentId, error: (err as Error).message }));
     await unlinkDevices(incident);
     await appendCustody(incidentId, { actor: decision.actor, action: decision.action, detail: decision.note ? { note: decision.note } : undefined }, at);
     await publish(to === 'RECOVERED' ? 'Incident Recovered' : 'Incident Closed', { ...incident, state: to });

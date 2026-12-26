@@ -74,6 +74,9 @@ async function commit(incidentId: string, decision: MonitorDecision) {
     if (!(current?.state === 'STOLEN' && current.committed)) throw new Error(`incident ${incidentId} is ${current?.state}; cannot commit`);
     // Retry of a commit that already flipped state: carry on with the copy.
   }
+  // Stolen keeps the AI track (path, entry point, vehicle, keyframe references) as evidence.
+  await ddb.send(new UpdateCommand({ TableName: tables.tracks, Key: { incidentId }, UpdateExpression: 'REMOVE expiresAt', ConditionExpression: 'attribute_exists(incidentId)' }))
+    .catch((err) => { if (!isConditionalFailure(err)) throw err; });
   const incident = (await getIncident(incidentId))!;
 
   // Committed data no longer expires.
