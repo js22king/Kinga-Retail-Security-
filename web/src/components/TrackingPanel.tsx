@@ -91,7 +91,7 @@ export default function TrackingPanel({ incidentId, storeId, openedAt, active }:
           ))}
           {t.backward.length > 0 && <polyline className="path-back" points={pts([...t.backward, ...t.forward.slice(0, 1)].filter((p) => p.position).map((p) => p.position!))} />}
           {t.forward.length > 1 && <polyline className="path-live" points={pts(t.forward.filter((p) => p.position).map((p) => p.position!))} />}
-          {t.entry && path[0]?.position && <g className="marker"><rect x={path[0].position.x - 0.8} y={path[0].position.y - 0.8} width={1.6} height={1.6} fill="var(--text-secondary)" /><text x={path[0].position.x + 1.2} y={path[0].position.y - 1}>{t.entry.kind === 'parking' ? 'Arrived (lot)' : 'Entered'} {clock(t.entry.at)}</text></g>}
+          {t.entry && path[0]?.position && <g className="marker"><rect x={path[0].position.x - 0.8} y={path[0].position.y - 0.8} width={1.6} height={1.6} fill="var(--text-secondary)" /><text x={path[0].position.x} y={path[0].position.y + 2.6} textAnchor="middle">{t.entry.kind === 'parking' ? 'Arrived (lot)' : 'Entered'} {clock(t.entry.at)}</text></g>}
           {viewer?.replayFrom && (() => { const p = replayPoints.reduce((b, x) => (Math.abs(x.at - viewer.replayFrom!) < Math.abs(b.at - viewer.replayFrom!) ? x : b), replayPoints[0]!); return p?.position ? <circle cx={p.position.x} cy={p.position.y} r={0.8} className="replay-dot" /> : null; })()}
           {last?.position && <><circle cx={last.position.x} cy={last.position.y} r={1} className="subject-pulse" /><circle cx={last.position.x} cy={last.position.y} r={0.8} className="subject" /></>}
         </svg>
