@@ -6,6 +6,7 @@ import { useData } from '../hooks';
 import { useSession } from '../session';
 import { Card, ErrorBanner, Loading, SeverityChip, StatusChip } from '../components/ui';
 import LiveMap from '../components/LiveMap';
+import TrackingPanel from '../components/TrackingPanel';
 import { STATE_LABEL, TRIGGER_LABEL, money, timeAgo } from '../format';
 
 const ACTION_LABEL: Record<IncidentAction, string> = {
@@ -24,7 +25,7 @@ export default function IncidentDetail() {
   const [items, setItems] = useState<ItemTaken[]>([]);
   const [ack, setAck] = useState(false);
 
-  useEffect(() => { if (loc.hash === '#map') document.getElementById('map')?.scrollIntoView({ behavior: 'smooth' }); }, [loc.hash, inc?.track]);
+  useEffect(() => { if (loc.hash === '#tracking') document.getElementById('tracking')?.scrollIntoView({ behavior: 'smooth' }); if (loc.hash === '#map') document.getElementById('map')?.scrollIntoView({ behavior: 'smooth' }); }, [loc.hash, inc?.track]);
 
   async function act(action: IncidentAction, body?: { reason?: string; itemsTaken?: ItemTaken[] }) {
     setBusy(true); setActionErr(null);
@@ -60,6 +61,8 @@ export default function IncidentDetail() {
       <ErrorBanner error={actionErr} />
 
       <div className="grid">
+        <div id="tracking" className="span-12" style={{ height: 0 }} aria-hidden />
+        <TrackingPanel incidentId={inc.id} storeId={inc.storeId} openedAt={inc.openedAt} active={['open', 'identifying', 'tracking', 'stolen'].includes(inc.state)} />
         <Card className="span-4" title="Decision" sub={inc.decisionDeadline ? `Auto-purges ${new Date(inc.decisionDeadline).toLocaleString()} if undecided` : 'Data stays temporary until someone commits it'}>
           {!inc.acknowledged && can('decideIncidents') && ['open', 'identifying', 'tracking'].includes(inc.state) && (
             <button className="btn btn-gold" style={{ width: '100%', marginBottom: 10 }} disabled={busy} onClick={async () => {

@@ -205,7 +205,7 @@ export const spatialApi = {
     return post(`/incidents/${enc(incidentId)}/viewers`, v);
   },
 
-  updateViewer: async (incidentId: string, viewerId: string, patch: Partial<ViewerState> & { replayFrom?: number | null }, ctx: { storeId: string; openedAt: string }): Promise<{ viewer: ViewerState; tiles: ViewerTile[] }> => {
+  updateViewer: async (incidentId: string, viewerId: string, patch: Omit<Partial<ViewerState>, 'replayFrom'> & { replayFrom?: number | null }, ctx: { storeId: string; openedAt: string }): Promise<{ viewer: ViewerState; tiles: ViewerTile[] }> => {
     if (usingMock) {
       const cur = mockViewers.get(viewerId)!;
       const next = { ...cur, ...patch } as ViewerState & { incidentId: string };
