@@ -89,7 +89,7 @@ describe('alarm to tracking flow', () => {
     busMock.resetHistory();
     iotMock.resetHistory();
     const topic = 'stores/s1/edge/box1/detections';
-    const d = (id: string, cameraId: string, at: number, x: number, y: number) => ({ detectionId: id, cameraId, at, kind: 'person', position: { x, y }, embedding: SUBJ, confidence: 0.9 });
+    const d = (id: string, cameraId: string, at: number, x: number, y: number) => ({ detectionId: id, cameraId, at, kind: 'person' as const, position: { x, y }, embedding: SUBJ, confidence: 0.9 });
     let r = await ingest({ topic, incidentId: 'i1', phase: 'live', detections: [d('d0', 'c-elec', incident.openedAt + 1000, 33, 10)] });
     expect(r).toMatchObject({ status: 'ok', accepted: 1 });
     r = await ingest({ topic, incidentId: 'i1', phase: 'live', detections: [d('d1', 'c-door', incident.openedAt + 12_000, 6, 5), d('d2', 'c-door', incident.openedAt + 14_000, 2, 2)] });
