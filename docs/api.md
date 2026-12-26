@@ -127,6 +127,29 @@ For callers with `incident:read`, a live camera carries `hlsUrl`, a Kinesis Vide
 
 A camera is **offline** when it is disabled, has no stream, or its stream has no recent media. Every issued URL is recorded in the incident's chain of custody (`live_view_issued`). When the incident is purged, closed or confirmed, its cameras go back to dormant.
 
+## Camera map, tracking and alert roster
+
+See [camera-map-and-tracking.md](camera-map-and-tracking.md) for how these fit together.
+
+| Route | Body | Returns |
+|---|---|---|
+| `GET /stores/{storeId}/camera-map` | (store:read) | `{ floorPlan, zones, walls, cameras: [{ cameraId, placement, beam, source, coveredZones, neighbours }], coverage }` |
+| `PUT /stores/{storeId}/camera-map` | `{ zones, walls }` (store:update) | the saved map |
+| `PUT /stores/{storeId}/cameras/{cameraId}/placement` | `{ placement: { x, y, floor?, headingDeg, fovDeg, rangeM } \| null, source?, owner?, shareConsent? }` (store:update) | the camera with its beam |
+| `POST /stores/{storeId}/camera-map/auto-setup` | `{ apply?, overrideManual?, defaultFovDeg?, defaultRangeM? }` (store:update) | `{ applied, suggestions, coverage, gaps }` |
+| `POST /stores/{storeId}/camera-map/resolve` | `{ zone?, x?, y?, floor?, moduleId? }` | `{ cameras: [{ cameraId, score, why }] }` |
+| `GET /stores/{storeId}/shifts` / `PUT` | `{ shifts: [{ sub, displayName?, days: [0-6], start: "HH:MM", end: "HH:MM" }] }` (admins, store and regional managers) | roster |
+| `GET /stores/{storeId}/on-duty` | | `{ recipients: [{ sub, tier, delivery, reason, notifyAfterS, canView }] }` |
+| `GET /incidents/{incidentId}/track` | (incident:read) | `{ track, vehicle, zones, walls, cameras }` (no appearance vector; plate only for monitors, police, org admins) |
+| `POST /incidents/{incidentId}/viewers` | `{ mode?, layout?, pinnedCameraId? }` | `{ viewer, tiles: [{ slot, cameraId, role, playback, hlsUrl, status }] }` |
+| `PUT /incidents/{incidentId}/viewers/{viewerId}` | `{ mode?, layout?, pinnedCameraId?, replayFrom? }` (also the heartbeat, every 60 s) | `{ viewer, tiles }` |
+| `DELETE /incidents/{incidentId}/viewers/{viewerId}` | | 204 |
+| `GET /incidents/{incidentId}/viewers` | | `{ viewers: [{ sub, mode, layout, replaying, you }] }` |
+
+Realtime events added: `Alarm Alert` (pop-up for the named recipients), `Keep Distance Notice` (floor staff), `Track Updated` (shared track summary, with `handoff` when the primary camera changes), `Geofence Approach`, `Geofence Breach`, `Backtrack Complete`.
+
+Edge video box topics: it publishes `stores/{storeId}/edge/{edgeId}/detections` and subscribes to `stores/{storeId}/edge/+/command` (`lock_on`, `watch`, `backtrack`, `stop`).
+
 ## Realtime push (WebSocket)
 
 Connect to the `RealtimeUrl` stack output with the Cognito **ID token** as a query parameter (browsers cannot set headers on a WebSocket):

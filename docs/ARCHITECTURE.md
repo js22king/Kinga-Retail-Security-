@@ -87,13 +87,16 @@ Module ──BLE──▶ Gateway ──Wi-Fi/LTE──▶ AWS IoT Core
 | OTA firmware | `src/domain/ota.ts`, `src/handlers/ota-api.ts` |
 | Inter-store transit | `src/domain/transfer.ts`, `src/lib/transit.ts`, `src/handlers/transfers-api.ts`, `src/handlers/transit-check.ts` |
 | Store map, asset finder, live feed | `src/domain/location.ts`, `src/handlers/map-api.ts`, `src/lib/feed.ts` |
+| Camera map, FOV beams, auto setup, camera linkage | `src/domain/spatial.ts`, `src/handlers/spatial-api.ts`, `web/src/pages/CameraMap.tsx` ([details](camera-map-and-tracking.md)) |
+| AI tracking, handoff, backtracking, geofence warnings | `src/domain/tracking.ts`, `src/handlers/alarm-dispatch.ts`, `src/handlers/ingest-detections.ts` |
+| Shift-based alerts, escalation, multi-viewer | `src/domain/alert-routing.ts`, `src/domain/viewers.ts`, `src/handlers/alert-escalation.ts`, `src/handlers/tracking-api.ts` |
 | Liability disclaimer | `src/domain/legal.ts`, [LEGAL-DISCLAIMER.md](LEGAL-DISCLAIMER.md) |
 
 ## Not built yet
 
 | Item | Plan |
 |---|---|
-| AI video (identify, track, backtrack, plates) | Edge box with ring buffer, Kinesis Video Streams on demand, re-ID model |
+| AI video on the edge box | The cloud side of tracking, handoff and backtracking is built ([camera-map-and-tracking.md](camera-map-and-tracking.md)); the edge box detector, re-ID model and ALPR that send its detections are not |
 | Watchlist | Separate AWS account, Rekognition collection, two-person enrollment |
 | Police ZIP bundle with index page | CAD export is built; the ZIP and its index page come with the video pipeline |
 | Edge box and 7-day buffer | The setting exists; the edge box that enforces it and reports buffer health is not built |
