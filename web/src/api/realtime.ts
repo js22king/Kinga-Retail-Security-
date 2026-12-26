@@ -37,6 +37,8 @@ function noticeText(m: PushMessage): string {
   if (m.type === 'Geofence Approach') return `Subject is ${d.distanceM} m from ${d.zone}${d.primaryCameraId ? ` (camera ${d.primaryCameraId})` : ''}`;
   if (m.type === 'Geofence Breach') return `Subject entered ${d.zone}${d.primaryCameraId ? ` (camera ${d.primaryCameraId})` : ''}`;
   if (m.type === 'Backtrack Complete') return `Path traced back to the ${d.entryKind === 'parking' ? 'parking lot' : d.entryKind === 'entrance' ? 'entrance' : 'earliest sighting'}${d.vehicleFound ? ', vehicle found' : ''}`;
+  if (m.type === 'Edge Box Offline') return `Video box ${d.edgeId ?? ''} went offline. Cameras keep recording, but AI tracking is paused${Array.isArray(d.openIncidents) && d.openIncidents.length ? ` for ${d.openIncidents.length} open incident${d.openIncidents.length > 1 ? 's' : ''}` : ''}.`.replace('  ', ' ');
+  if (m.type === 'Edge Box Online') return `Video box ${d.edgeId ?? ''} is back online${d.resumed ? `. AI tracking resumed for ${d.resumed} open incident${Number(d.resumed) > 1 ? 's' : ''}` : ''}.`.replace('  ', ' ');
   return m.type;
 }
 const URGENT = new Set(['Alarm Alert', 'Geofence Breach', 'Keep Distance Notice']);
@@ -114,7 +116,7 @@ export function subscribeIncidents(
       if (m.type === 'Track Updated') return;
       tick();
       if (INCIDENT_NOTICES.has(m.type)) onNotice?.({ type: m.type, text: noticeText(m), storeId: sid, at: m.at, incidentId: m.detail?.incidentId as string | undefined, urgent: URGENT.has(m.type) });
-    } else onNotice?.({ type: m.type, text: noticeText(m), storeId: sid, at: m.at });
+    } else onNotice?.({ type: m.type, text: noticeText(m), storeId: sid, at: m.at, urgent: m.type === 'Edge Box Offline' });
   }, (s) => { live = s === 'live'; publishStatus(s); onStatus?.(s); });
 
   const wake = () => { if (!document.hidden) tick(); };

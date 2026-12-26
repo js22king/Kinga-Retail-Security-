@@ -20,6 +20,12 @@ for the cloud only while an alarm is open.
 | `backtrack` | Walks the buffer backward one minute at a time (newest first) on the named cameras, people and vehicles, ending with `done: true` |
 | `stop` | Incident ended: stops at once and drops every vector and pending batch for it |
 
+If the box drops off (power, network, crash), its MQTT Last Will tells the cloud at once: every
+dashboard for the store gets a "Video box offline" alert that stays on screen, and the chain of
+custody of each open incident notes that AI tracking paused. When it reconnects, the cloud re-sends
+open incidents (lock-on with the cameras last watched, and the backtrack window), since a restarted
+box has forgotten them.
+
 The cloud makes every identity decision (lock-on, handoff, backtracking to the entrance, lot and
 vehicle: `src/domain/tracking.ts`). The box sends candidates.
 

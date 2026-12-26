@@ -146,6 +146,7 @@ export class KingaStack extends Stack {
       APNS_PLATFORM_ARN: (this.node.tryGetContext('apnsPlatformArn') as string | undefined) ?? '',
       FCM_PLATFORM_ARN: (this.node.tryGetContext('fcmPlatformArn') as string | undefined) ?? '',
     };
+    const edgeStatus = fn('edge-status', { timeout: Duration.seconds(30) });
     const pushApi = fn('push-api', { env: pushEnv });
     const pushDelivery = fn('push-delivery', { timeout: Duration.seconds(30), env: pushEnv });
 
@@ -183,7 +184,9 @@ export class KingaStack extends Stack {
       resources: [`arn:${this.partition}:kinesisvideo:${this.region}:${this.account}:stream/kinga-*/*`],
     }));
     const edgePublish = new iam.PolicyStatement({ actions: ['iot:Publish'], resources: [`arn:${this.partition}:iot:${this.region}:${this.account}:topic/stores/*/edge/*/command`] });
-    for (const f of [alarmDispatch, ingestDetections, purge, steps]) f.addToRolePolicy(edgePublish);
+    for (const f of [alarmDispatch, ingestDetections, purge, steps, edgeStatus]) f.addToRolePolicy(edgePublish);
+    for (const tbl of [t.stores, t.auditLog, t.auditHeads, t.storeFeed]) tbl.grantReadWriteData(edgeStatus);
+    for (const tbl of [t.incidents, t.tracks]) tbl.grantReadData(edgeStatus);
     const openers = [ingestAlert, ingestLocation, watchdog, gatewayOffline, ingestGateway];
     for (const f of openers) {
       for (const tbl of [t.devices, t.incidents, t.incidentEvents, t.locks, t.stores, t.assignments, t.inventory]) tbl.grantReadWriteData(f);
@@ -363,6 +366,8 @@ export class KingaStack extends Stack {
         ],
       },
     });
+    // Edge box online / offline (its MQTT Last Will): dashboard notice, and open incidents re-sent when it returns.
+    rule('EdgeStatusRule', "SELECT *, topic() AS topic FROM 'stores/+/edge/+/status'", edgeStatus, true);
     rule('GatewayStatusRule', "SELECT *, topic() AS topic FROM 'stores/+/gateways/+/status' WHERE isUndefined(state) OR state <> 'offline'", ingestGateway, false);
     // MQTT Last Will: gateways register {"state":"offline"} (retained) on their status topic, so a
     // dropped connection alerts immediately instead of after the 5-minute silence check.
@@ -504,7 +509,7 @@ export class KingaStack extends Stack {
       targets: [new targets.LambdaFunction(wsBroadcast, { retryAttempts: 2 })],
     });
     bus.grantPutEventsTo(purge);
-    for (const f of [alarmDispatch, ingestDetections, alertEscalation]) bus.grantPutEventsTo(f);
+    for (const f of [alarmDispatch, ingestDetections, alertEscalation, edgeStatus]) bus.grantPutEventsTo(f);
     // Every new incident: link cameras, start AI lock-on and backtracking, alert the on-duty roster.
     new events.Rule(this, 'AlarmDispatch', {
       eventBus: bus,

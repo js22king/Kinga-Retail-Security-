@@ -1,6 +1,6 @@
 /** MQTT topic layout from the architecture doc. */
 
-export type TopicKind = 'module_alert' | 'module_heartbeat' | 'module_location' | 'perimeter_alert' | 'gateway_status' | 'edge_detections';
+export type TopicKind = 'module_alert' | 'module_heartbeat' | 'module_location' | 'perimeter_alert' | 'gateway_status' | 'edge_detections' | 'edge_status';
 
 export interface ParsedTopic {
   kind: TopicKind;
@@ -24,6 +24,7 @@ export function parseTopic(topic: string): ParsedTopic | undefined {
   if (group === 'perimeter' && leaf === 'alert') return { kind: 'perimeter_alert', storeId, sourceId };
   if (group === 'gateways' && leaf === 'status') return { kind: 'gateway_status', storeId, sourceId };
   if (group === 'edge' && leaf === 'detections') return { kind: 'edge_detections', storeId, sourceId };
+  if (group === 'edge' && leaf === 'status') return { kind: 'edge_status', storeId, sourceId };
   return undefined;
 }
 
