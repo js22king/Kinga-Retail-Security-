@@ -5,7 +5,7 @@ import { tables } from '../lib/env.js';
 import { queryAll } from '../lib/ddb-util.js';
 import { HttpError, authorizeStore, body, json, pathParam, router } from '../lib/http.js';
 import { getIncident } from '../lib/incidents.js';
-import { getTrack, publishIncidentEvent, updateTrack, type TrackRecord } from '../lib/tracks.js';
+import { getTrack, type TrackRecord } from '../lib/tracks.js';
 import { camerasOf, emptyMap, type SpatialStore } from '../lib/spatial-store.js';
 import { appendCustody } from '../lib/custody.js';
 import { hlsUrl } from '../lib/video.js';
@@ -19,7 +19,6 @@ import { VIEWER_TTL_S, ViewerError, applyViewerPatch, resolveTiles, type ViewerS
  * AI tracking and multi-angle viewing for one incident.
  *
  *   GET    /incidents/{incidentId}/track                       shared AI track (path, primary camera, entry, vehicle) + camera map
- *   POST   /incidents/{incidentId}/ack                         "I'm on it": stops escalation
  *   POST   /incidents/{incidentId}/viewers                     { mode?, layout? } join as a viewer -> { viewer, tiles }
  *   PUT    /incidents/{incidentId}/viewers/{viewerId}          { mode?, layout?, pinnedCameraId?, replayFrom? } -> { viewer, tiles }
  *   DELETE /incidents/{incidentId}/viewers/{viewerId}          leave
@@ -37,31 +36,13 @@ export const handler = router({
     return json(200, {
       incidentId: incident.incidentId,
       state: incident.state,
-      track: track ? { ...publicTrack(track), recipients: undefined, acknowledgedBy: track.acknowledgedBy, acknowledgedAt: track.acknowledgedAt, plateVisible: canSeePlate(p) } : null,
+      track: track ? { ...publicTrack(track), recipients: undefined, notified: undefined, vehicle: undefined } : null,
       vehicle: track?.vehicle ? { ...track.vehicle, plate: canSeePlate(p) ? track.vehicle.plate : undefined } : null,
       floorPlan: store.floorPlan ?? null,
       zones: map.zones,
       walls: map.walls,
       cameras: cameras.map((c) => ({ cameraId: c.cameraId, name: c.name, source: c.source ?? 'store', placement: c.placement ?? null, beam: c.placement ? beamPolygon(c.placement) : null })),
     });
-  },
-
-  'POST /incidents/{incidentId}/ack': async (event, p) => {
-    const { incident } = await load(event, p);
-    const now = Date.now();
-    const t = await updateTrack(incident.incidentId, (cur) => {
-      if (cur.acknowledgedBy) return undefined;
-      const next: TrackRecord = { ...cur, acknowledgedBy: p.sub, acknowledgedAt: now, version: cur.version + 1 };
-      delete next.escalationShard;
-      delete next.nextEscalationAt;
-      return next;
-    });
-    if (!t) throw new HttpError(404, 'no alarm to acknowledge');
-    if (t.acknowledgedBy === p.sub && t.acknowledgedAt === now) {
-      await appendCustody(incident.incidentId, { actor: p.sub, action: 'alarm_acknowledged' }, now);
-      await publishIncidentEvent('Alarm Acknowledged', { incidentId: t.incidentId, storeId: t.storeId, orgId: t.orgId, by: p.sub });
-    }
-    return json(200, { acknowledgedBy: t.acknowledgedBy, acknowledgedAt: t.acknowledgedAt });
   },
 
   'POST /incidents/{incidentId}/viewers': async (event, p) => {

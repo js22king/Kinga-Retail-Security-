@@ -8,7 +8,7 @@ import { dueRecipients, type Recipient } from '../domain/alert-routing.js';
 import { notify } from './alarm-dispatch.js';
 
 /**
- * alert-escalation. Every minute: for alarms nobody has acknowledged, notify the next tier
+ * alert-escalation. Every minute: for alarms no monitor has acknowledged, notify the next tier
  * (store/regional managers after ackTimeoutSeconds, org admins after twice that). Reads only the
  * sparse EscalationIndex, so it costs nothing when no alarm is pending.
  */
@@ -25,7 +25,8 @@ export async function handler() {
     const incident = await getIncident(p.incidentId, false);
     let due: Recipient[] = [];
     const t = await updateTrack(p.incidentId, (cur) => {
-      const stop = cur.acknowledgedBy || !incident || !['OPEN', 'TRACKING'].includes(incident.state);
+      // A monitor's POST /incidents/{id}/acknowledge stops escalation.
+      const stop = cur.acknowledgedBy || (incident as { acknowledgedBy?: string } | undefined)?.acknowledgedBy || !incident || !['OPEN', 'TRACKING'].includes(incident.state);
       due = stop ? [] : dueRecipients(cur.recipients, Math.floor((now - cur.triggerAt) / 1000), false, new Set(cur.notified));
       const notified = [...cur.notified, ...due.map((r) => r.sub)];
       const rest = stop ? [] : cur.recipients.filter((r) => !notified.includes(r.sub));

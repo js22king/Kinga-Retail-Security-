@@ -26,6 +26,8 @@ export class Data extends Construct {
   readonly userPrefs: dynamodb.Table;
   readonly connections: dynamodb.Table;
   readonly cameras: dynamodb.Table;
+  readonly tracks: dynamodb.Table;
+  readonly viewers: dynamodb.Table;
   readonly sightings: dynamodb.Table;
   readonly auditHeads: dynamodb.Table;
   readonly transfers: dynamodb.Table;
@@ -88,6 +90,12 @@ export class Data extends Construct {
     this.userPrefs = table('UserPreferences', 'sub');
     this.connections = table('WsConnections', 'connectionId', undefined, true);
     this.cameras = table('Cameras', 'storeId', ['cameraId', S]);
+    // One AI subject track per incident; expires with the incident unless it is committed as Stolen.
+    this.tracks = table('Tracks', 'incidentId', undefined, true);
+    // Sparse: only alarms with a pending escalation tier carry escalationShard.
+    this.tracks.addGlobalSecondaryIndex({ indexName: 'EscalationIndex', partitionKey: { name: 'escalationShard', type: S }, sortKey: { name: 'nextEscalationAt', type: N } });
+    // Each person watching an incident, with their own layout and playback. TTL 2 minutes after the last heartbeat.
+    this.viewers = table('ViewerSessions', 'incidentId', ['viewerId', S], true);
     this.connections.addGlobalSecondaryIndex({ indexName: 'OrgIndex', partitionKey: { name: 'orgId', type: S } });
     this.sightings = table('ModuleSightings', 'moduleId', ['gatewayId', S], true);
     this.transfers = table('Transfers', 'transferId');
@@ -180,6 +188,8 @@ export class Data extends Construct {
       USER_PREFS_TABLE: this.userPrefs.tableName,
       CONNECTIONS_TABLE: this.connections.tableName,
       CAMERAS_TABLE: this.cameras.tableName,
+      TRACKS_TABLE: this.tracks.tableName,
+      VIEWER_SESSIONS_TABLE: this.viewers.tableName,
       SIGHTINGS_TABLE: this.sightings.tableName,
       TOMBSTONES_TABLE: this.tombstones.tableName,
       BATTERY_HISTORY_TABLE: this.batteryHistory.tableName,

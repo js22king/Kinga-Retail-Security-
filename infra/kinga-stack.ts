@@ -131,6 +131,12 @@ export class KingaStack extends Stack {
     const auditAnchor = fn('audit-anchor', { timeout: Duration.minutes(5) });
     const meApi = fn('me-api', { timeout: Duration.seconds(29) });
     const camerasApi = fn('cameras-api', { timeout: Duration.seconds(29) });
+    // Camera map, AI tracking, alert routing and multi-viewer (see docs/camera-map-and-tracking.md).
+    const spatialApi = fn('spatial-api', { timeout: Duration.seconds(29), memorySize: 1024 });
+    const trackingApi = fn('tracking-api', { timeout: Duration.seconds(29) });
+    const alarmDispatch = fn('alarm-dispatch', { timeout: Duration.seconds(30), memorySize: 1024 });
+    const ingestDetections = fn('ingest-detections', { timeout: Duration.seconds(30), memorySize: 1024 });
+    const alertEscalation = fn('alert-escalation', { timeout: Duration.seconds(55) });
 
     // ---------- Permissions (least privilege per function) ----------
     const t = data;
@@ -141,6 +147,24 @@ export class KingaStack extends Stack {
       actions: ['kinesisvideo:GetDataEndpoint', 'kinesisvideo:GetHLSStreamingSessionURL'],
       resources: [`arn:${this.partition}:kinesisvideo:${this.region}:${this.account}:stream/kinga-*/*`],
     }));
+    // Camera map and tracking.
+    for (const f of [spatialApi, trackingApi, alarmDispatch, ingestDetections]) {
+      t.cameras.grantReadWriteData(f);
+      t.stores.grantReadWriteData(f);
+      t.incidents.grantReadData(f);
+      for (const tbl of [t.auditLog, t.auditHeads, t.storeFeed]) tbl.grantReadWriteData(f);
+    }
+    for (const f of [spatialApi, alarmDispatch, ingestDetections]) for (const tbl of [t.gateways, t.sightings, t.devices]) tbl.grantReadData(f);
+    for (const f of [spatialApi, alarmDispatch]) t.connections.grantReadData(f);
+    for (const f of [trackingApi, alarmDispatch, ingestDetections, alertEscalation, purge, commit]) t.tracks.grantReadWriteData(f);
+    for (const f of [trackingApi, purge]) t.viewers.grantReadWriteData(f);
+    for (const tbl of [t.incidents, t.auditLog, t.auditHeads]) tbl.grantReadWriteData(alertEscalation);
+    trackingApi.addToRolePolicy(new iam.PolicyStatement({
+      actions: ['kinesisvideo:GetDataEndpoint', 'kinesisvideo:GetHLSStreamingSessionURL'],
+      resources: [`arn:${this.partition}:kinesisvideo:${this.region}:${this.account}:stream/kinga-*/*`],
+    }));
+    const edgePublish = new iam.PolicyStatement({ actions: ['iot:Publish'], resources: [`arn:${this.partition}:iot:${this.region}:${this.account}:topic/stores/*/edge/*/command`] });
+    for (const f of [alarmDispatch, ingestDetections, purge, steps]) f.addToRolePolicy(edgePublish);
     const openers = [ingestAlert, ingestLocation, watchdog];
     for (const f of openers) {
       for (const tbl of [t.devices, t.incidents, t.incidentEvents, t.locks, t.stores, t.assignments, t.inventory]) tbl.grantReadWriteData(f);
@@ -300,6 +324,8 @@ export class KingaStack extends Stack {
     rule('HeartbeatRule', "SELECT *, topic() AS topic FROM 'stores/+/modules/+/heartbeat'", ingestHeartbeat, true);
     rule('LocationRule', "SELECT *, topic() AS topic FROM 'stores/+/modules/+/location'", ingestLocation, true);
     rule('GatewayStatusRule', "SELECT *, topic() AS topic FROM 'stores/+/gateways/+/status'", ingestGateway, false);
+    // Edge video box: person/vehicle detections, only for active incidents. Not archived (appearance vectors).
+    rule('EdgeDetectionsRule', "SELECT *, topic() AS topic FROM 'stores/+/edge/+/detections'", ingestDetections, false);
 
     // Geofence exits from Amazon Location Service (default bus) feed the same ingest Lambda.
     new events.Rule(this, 'GeofenceExit', {
@@ -308,6 +334,7 @@ export class KingaStack extends Stack {
     });
 
     new events.Rule(this, 'WatchdogSchedule', { schedule: events.Schedule.rate(Duration.minutes(1)), targets: [new targets.LambdaFunction(watchdog)] });
+    new events.Rule(this, 'AlertEscalation', { schedule: events.Schedule.rate(Duration.minutes(1)), targets: [new targets.LambdaFunction(alertEscalation)] });
     new events.Rule(this, 'TransitCheck', { schedule: events.Schedule.rate(Duration.minutes(15)), targets: [new targets.LambdaFunction(transitCheck)] });
     new events.Rule(this, 'AuditAnchorNightly', { schedule: events.Schedule.cron({ minute: '30', hour: '6' }), targets: [new targets.LambdaFunction(auditAnchor)] });
     new events.Rule(this, 'BatteryNightly', { schedule: events.Schedule.cron({ minute: '15', hour: '7' }), targets: [new targets.LambdaFunction(batteryEstimate)] });
@@ -340,7 +367,8 @@ export class KingaStack extends Stack {
       refreshTokenValidity: Duration.days(1),
       preventUserExistenceErrors: true,
     });
-    for (const f of [adminApi, analyticsApi]) f.addEnvironment('USER_POOL_ID', userPool.userPoolId);
+    for (const f of [adminApi, analyticsApi, spatialApi, alarmDispatch]) f.addEnvironment('USER_POOL_ID', userPool.userPoolId);
+    for (const f of [spatialApi, alarmDispatch]) f.addToRolePolicy(new iam.PolicyStatement({ actions: ['cognito-idp:ListUsersInGroup'], resources: [userPool.userPoolArn] }));
     adminApi.addToRolePolicy(new iam.PolicyStatement({
       actions: ['cognito-idp:AdminGetUser', 'cognito-idp:AdminCreateUser', 'cognito-idp:AdminUpdateUserAttributes', 'cognito-idp:AdminAddUserToGroup', 'cognito-idp:AdminRemoveUserFromGroup', 'cognito-idp:AdminListGroupsForUser'],
       resources: [userPool.userPoolArn],
@@ -367,6 +395,8 @@ export class KingaStack extends Stack {
       [otaApi, ['POST /orgs/{orgId}/firmware', 'POST /orgs/{orgId}/firmware/{firmwareId}/ready', 'GET /orgs/{orgId}/firmware', 'POST /orgs/{orgId}/ota/deployments', 'GET /orgs/{orgId}/ota/deployments', 'GET /ota/deployments/{deploymentId}', 'POST /ota/deployments/{deploymentId}/cancel']],
       [mapApi, ['PUT /stores/{storeId}/floor-plan', 'PUT /stores/{storeId}/gateways/{gatewayId}', 'GET /stores/{storeId}/map', 'GET /stores/{storeId}/locate', 'GET /stores/{storeId}/feed']],
       [camerasApi, ['GET /stores/{storeId}/cameras', 'PUT /stores/{storeId}/cameras/{cameraId}']],
+      [spatialApi, ['GET /stores/{storeId}/camera-map', 'PUT /stores/{storeId}/camera-map', 'PUT /stores/{storeId}/cameras/{cameraId}/placement', 'POST /stores/{storeId}/camera-map/auto-setup', 'POST /stores/{storeId}/camera-map/resolve', 'GET /stores/{storeId}/shifts', 'PUT /stores/{storeId}/shifts', 'GET /stores/{storeId}/on-duty']],
+      [trackingApi, ['GET /incidents/{incidentId}/track', 'POST /incidents/{incidentId}/viewers', 'PUT /incidents/{incidentId}/viewers/{viewerId}', 'DELETE /incidents/{incidentId}/viewers/{viewerId}', 'GET /incidents/{incidentId}/viewers']],
       [auditApi, ['GET /orgs/{orgId}/audit', 'GET /incidents/{incidentId}/custody']],
       [analyticsApi, ['GET /orgs/{orgId}/analytics/overview', 'GET /orgs/{orgId}/analytics/handoffs', 'GET /orgs/{orgId}/analytics/recovered', 'GET /orgs/{orgId}/analytics/mesh', 'GET /orgs/{orgId}/analytics/users']],
     ];
@@ -404,6 +434,13 @@ export class KingaStack extends Stack {
       targets: [new targets.LambdaFunction(wsBroadcast, { retryAttempts: 2 })],
     });
     bus.grantPutEventsTo(purge);
+    for (const f of [alarmDispatch, ingestDetections, alertEscalation]) bus.grantPutEventsTo(f);
+    // Every new incident: link cameras, start AI lock-on and backtracking, alert the on-duty roster.
+    new events.Rule(this, 'AlarmDispatch', {
+      eventBus: bus,
+      eventPattern: { source: ['kinga.incidents'], detailType: ['Incident Opened'] },
+      targets: [new targets.LambdaFunction(alarmDispatch, { retryAttempts: 4 })],
+    });
     new CfnOutput(this, 'RealtimeUrl', { value: wsStage.url });
 
     // ---------- Alarms ----------
